@@ -13,7 +13,8 @@ Upstream & Reference Attributions:
 ----------------------------------
 1. swift-gmessages (https://github.com/mweinbach/swift-gmessages)
    Licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later).
-   Used as the Google Messages Web / LibGM Swift protocol engine.
+   Vendored and patched under GSMSKit/Vendor/swift-gmessages as the Google Messages
+   Web / LibGM Swift protocol engine.
 
 2. mautrix-gmessages (https://github.com/mautrix/gmessages)
    Licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later).

@@ -9,10 +9,7 @@ let package = Package(
         .library(name: "GSMSData", targets: ["GSMSData"]),
     ],
     dependencies: [
-        .package(
-            url: "https://github.com/mweinbach/swift-gmessages.git",
-            revision: "f639d33c7f2d7c091d1c75c967f0af22423367b2"
-        ),
+        .package(path: "Vendor/swift-gmessages"),
     ],
     targets: [
         .target(name: "GSMSDomain"),

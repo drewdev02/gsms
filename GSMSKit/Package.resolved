@@ -1,5 +1,5 @@
 {
-  "originHash" : "20d0c24e9b550b9859183c82438ac833cfd83e9115fa6b80de2744e3ea0f5cc4",
+  "originHash" : "8e1f05197179b9f88626dce4eae2a3bc3a73023e682448f38f974f5699bbabc5",
   "pins" : [
     {
       "identity" : "swift-argument-parser",
@@ -26,14 +26,6 @@
       "state" : {
         "revision" : "95ba0316a9b733e92bb6b071255ff46263bbe7dc",
         "version" : "3.15.1"
-      }
-    },
-    {
-      "identity" : "swift-gmessages",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mweinbach/swift-gmessages.git",
-      "state" : {
-        "revision" : "f639d33c7f2d7c091d1c75c967f0af22423367b2"
       }
     },
     {

@@ -5,6 +5,7 @@ included:
 excluded:
   - GSMSKit/.build
   - GSMSKit/.swiftpm
+  - GSMSKit/Vendor
 disabled_rules:
   - optional_data_string_conversion
   - closure_parameter_position
