@@ -1,11 +1,34 @@
+import GSMSData
+import GSMSDomain
 import SwiftUI
 
 @main
 struct GSMSApp: App {
+    @State private var store: ChatStore
+
+    init() {
+        let isDemo = CommandLine.arguments.contains("-uiTestingDemo")
+        let backend: any MessagesBackend = isDemo
+            ? FakeBackend(initiallyPaired: false)
+            : LibGMBackend()
+        _store = State(initialValue: ChatStore(backend: backend, browser: WebViewSignIn()))
+    }
+
     var body: some Scene {
         WindowGroup {
-            Text("GSMS")
-                .frame(minWidth: 480, minHeight: 360)
+            NavigationStack {
+                Group {
+                    if case .paired = store.pairingPhase {
+                        ConnectedSpikeView(store: store)
+                    } else {
+                        SignInPairingView(flow: store.signInFlow)
+                    }
+                }
+            }
+            .frame(minWidth: 640, minHeight: 500)
+            .task {
+                await store.start()
+            }
         }
     }
 }
