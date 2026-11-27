@@ -103,12 +103,17 @@ public actor LibGMBackend: MessagesBackend {
         currentDeviceIndex = index
 
         do {
+            libGMLog.notice("Starting Gaia pairing (deviceIndex=\(index, privacy: .public))")
             let (emoji, session) = try await client.startGaiaPairing(deviceSelectionIndex: index)
             activePairingSession = session
+            libGMLog.notice("Gaia pairing serverInit succeeded; verification emoji ready")
             return emoji
         } catch let error as PairingError {
             await client.disconnect()
-            throw mapPairingError(error)
+            let mapped = Self.mapPairingError(error)
+            let safeMessage = Redaction.scrub(error.localizedDescription)
+            libGMLog.error("startGaiaPairing failed: \(safeMessage, privacy: .public)")
+            throw mapped
         } catch {
             await client.disconnect()
             let safeMessage = Redaction.scrub(error.localizedDescription)
@@ -123,16 +128,22 @@ public actor LibGMBackend: MessagesBackend {
         }
 
         do {
+            libGMLog.notice("Awaiting Gaia pairing confirmation from phone")
             let phoneID = try await client.finishGaiaPairing(session: session)
             activePairingSession = nil
             try await client.saveAuthData(to: store)
+            libGMLog.notice("Gaia pairing finished and credentials saved")
             return phoneID
         } catch is CancellationError {
+            libGMLog.notice("finishGaiaPairing cancelled by task")
             throw CancellationError()
         } catch let error as PairingError {
             activePairingSession = nil
             await client.disconnect()
-            throw mapPairingError(error)
+            let mapped = Self.mapPairingError(error)
+            let safeMessage = Redaction.scrub(error.localizedDescription)
+            libGMLog.error("finishGaiaPairing failed: \(safeMessage, privacy: .public)")
+            throw mapped
         } catch {
             activePairingSession = nil
             await client.disconnect()
@@ -243,7 +254,7 @@ public actor LibGMBackend: MessagesBackend {
         }
     }
 
-    private func mapPairingError(_ error: PairingError) -> PairingFailure {
+    static func mapPairingError(_ error: PairingError) -> PairingFailure {
         switch error {
         case .noCookies:
             return .missingCookies

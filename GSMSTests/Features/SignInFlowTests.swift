@@ -46,6 +46,7 @@ private actor MockPairingBackend: MessagesBackend {
     var qrToReturn = "https://messages.google.com/web/pair?stub"
     var unpaired = false
     var holdFinishUntilCancelled = false
+    var finishError: Error?
 
     init() {
         var cont: AsyncStream<ChatEvent>.Continuation!
@@ -75,6 +76,9 @@ private actor MockPairingBackend: MessagesBackend {
             }
             throw CancellationError()
         }
+        if let finishError {
+            throw finishError
+        }
         paired = true
         return "phone/1"
     }
@@ -94,6 +98,10 @@ private actor MockPairingBackend: MessagesBackend {
 
     func setCaptureHold(_ hold: Bool) {
         holdFinishUntilCancelled = hold
+    }
+
+    func setFinishError(_ error: Error?) {
+        finishError = error
     }
 }
 
@@ -229,5 +237,19 @@ struct SignInFlowTests {
         #expect(browser.forgot)
         #expect(await backend.unpaired)
         #expect(flow.phase == .idle)
+    }
+
+    @Test @MainActor func finishFailurePreservesDetailedTransportErrorMessage() async {
+        let browser = MockSignInBrowser()
+        browser.cookiesToReturn = Self.sampleCookies
+        let backend = MockPairingBackend()
+        await backend.setFinishError(
+            PairingFailure.transport("Gaia pairing failed (type 1, code CLIENT_ATTESTATION_MISSING)")
+        )
+        let flow = SignInFlow(browser: browser, backend: backend, pollInterval: .milliseconds(5)) { _ in }
+
+        await flow.confirmSignInNowAndWait()
+        #expect(flow.phase == .idle)
+        #expect(flow.errorMessage == "Gaia pairing failed (type 1, code CLIENT_ATTESTATION_MISSING)")
     }
 }

@@ -16,6 +16,15 @@ private final class FakeSignInWebData: SignInWebData {
 }
 
 struct WebViewSignInTests {
+    @Test @MainActor func startURLTargetsAccountChooserAndWebConfigEndpoint() {
+        let url = WebViewSignIn.startURL
+        #expect(url.host() == "accounts.google.com")
+        #expect(url.path() == "/AccountChooser")
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let continueValue = components?.queryItems?.first(where: { $0.name == "continue" })?.value
+        #expect(continueValue == "https://messages.google.com/web/config")
+    }
+
     @Test func allowsGoogleHostsAndBlocksCustomSchemes() {
         #expect(WebViewSignIn.isGoogleSignInHost("accounts.google.com"))
         #expect(WebViewSignIn.isGoogleSignInHost("messages.google.com"))

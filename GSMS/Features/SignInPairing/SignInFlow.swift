@@ -2,6 +2,12 @@ import Foundation
 import GSMSData
 import GSMSDomain
 import Observation
+import OSLog
+
+private let signInFlowLog = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.gsms.mac",
+    category: "signin-flow"
+)
 
 @MainActor
 @Observable
@@ -114,17 +120,21 @@ final class SignInFlow {
     }
 
     func finishEmojiConfirmation() async {
+        signInFlowLog.notice("Waiting for phone emoji confirmation (deviceIndex=\(self.deviceIndex, privacy: .public))")
         do {
             let phoneID = try await backend.finishGaiaPairing()
             guard !Task.isCancelled else { return }
             capturedCookies = nil
+            signInFlowLog.notice("Gaia pairing confirmed by phone")
             phase = .connected(phoneID: phoneID)
             await onPaired(phoneID)
         } catch is CancellationError {
             return
         } catch {
             if Task.isCancelled { return }
-            errorMessage = Redaction.scrub(error.localizedDescription)
+            let safeError = Redaction.scrub(error.localizedDescription)
+            signInFlowLog.error("Emoji confirmation failed: \(safeError, privacy: .public)")
+            errorMessage = safeError
             phase = .idle
         }
     }
@@ -188,15 +198,22 @@ final class SignInFlow {
         capturedCookies = cookies
         phase = .startingPairing
         browser.close()
+        signInFlowLog.notice("Captured \(cookies.count, privacy: .public) auth cookie(s); starting Gaia pairing")
         do {
             let emoji = try await backend.startGaiaPairing(cookies: cookies, deviceIndex: deviceIndex)
             guard !Task.isCancelled else { return }
-            phase = .pairingEmoji(emoji: emoji, deviceIndex: deviceIndex)
+            let index = deviceIndex
+            signInFlowLog.notice(
+                "Received pairing verification emoji for deviceIndex=\(index, privacy: .public)"
+            )
+            phase = .pairingEmoji(emoji: emoji, deviceIndex: index)
         } catch is CancellationError {
             return
         } catch {
             if Task.isCancelled { return }
-            errorMessage = Redaction.scrub(error.localizedDescription)
+            let safeError = Redaction.scrub(error.localizedDescription)
+            signInFlowLog.error("startGaiaPairing failed: \(safeError, privacy: .public)")
+            errorMessage = safeError
             phase = .idle
         }
     }

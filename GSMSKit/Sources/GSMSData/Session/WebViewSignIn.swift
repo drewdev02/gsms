@@ -71,8 +71,8 @@ public final class WebViewSignIn: NSObject, SignInBrowser, WKNavigationDelegate,
     public static let storeID = UUID(uuidString: "7B2E41C0-1A2F-4D88-9F02-E5A3C6018D10")!
     #endif
 
-    static let startURL = URL(
-        string: "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmessages.google.com%2Fweb%2F"
+    nonisolated static let startURL = URL(
+        string: "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fmessages.google.com%2Fweb%2Fconfig"
     )!
 
     private static let allowInView =
