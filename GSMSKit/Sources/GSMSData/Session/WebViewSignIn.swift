@@ -54,6 +54,17 @@ extension SessionCookie {
 }
 
 @MainActor
+public protocol SessionRenewing: AnyObject {
+    func renewGoogleCookies(timeout: Duration) async throws -> [SessionCookie]
+}
+
+extension SessionRenewing {
+    public func renewGoogleCookies() async throws -> [SessionCookie] {
+        try await renewGoogleCookies(timeout: .seconds(10))
+    }
+}
+
+@MainActor
 public protocol SignInBrowser: AnyObject {
     var presented: Bool { get }
     func start() async throws
@@ -64,7 +75,7 @@ public protocol SignInBrowser: AnyObject {
 
 @MainActor
 @Observable
-public final class WebViewSignIn: NSObject, SignInBrowser, WKNavigationDelegate, WKUIDelegate {
+public final class WebViewSignIn: NSObject, SignInBrowser, SessionRenewing, WKNavigationDelegate, WKUIDelegate {
     #if DEBUG
     public static let storeID = UUID(uuidString: "7B2E41C0-1A2F-4D88-9F02-E5A3C6018D11")!
     #else
@@ -91,16 +102,45 @@ public final class WebViewSignIn: NSObject, SignInBrowser, WKNavigationDelegate,
     public func start() async throws {
         close()
         signInLog.notice("In-app Google sign-in started")
-        if let store = data as? WKWebsiteDataStore {
-            let config = WKWebViewConfiguration()
-            config.websiteDataStore = store
-            let web = WKWebView(frame: .zero, configuration: config)
-            web.navigationDelegate = self
-            web.uiDelegate = self
-            web.load(URLRequest(url: Self.startURL))
-            webView = web
-        }
+        startHiddenWebViewIfSupported()
         presented = true
+    }
+
+    public func renewGoogleCookies(timeout: Duration) async throws -> [SessionCookie] {
+        try await renewGoogleCookies(timeout: timeout, pollInterval: .milliseconds(200))
+    }
+
+    func renewGoogleCookies(
+        timeout: Duration,
+        pollInterval: Duration = .milliseconds(200)
+    ) async throws -> [SessionCookie] {
+        close()
+        defer { close() }
+        signInLog.notice("Starting silent Google cookie renewal")
+        startHiddenWebViewIfSupported()
+
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            if let renewed = try? await readAuthenticatedCookies(requireHandOff: true) {
+                signInLog.notice("Silent Google cookie renewal succeeded")
+                return renewed
+            }
+            try await Task.sleep(for: pollInterval)
+        }
+        signInLog.notice("Silent Google cookie renewal timed out; interactive login needed")
+        throw SignInBrowserError.notAuthenticated
+    }
+
+    private func startHiddenWebViewIfSupported() {
+        guard let store = data as? WKWebsiteDataStore else { return }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = store
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.load(URLRequest(url: Self.startURL))
+        webView = web
     }
 
     public func close() {
@@ -127,10 +167,14 @@ public final class WebViewSignIn: NSObject, SignInBrowser, WKNavigationDelegate,
 
     public func captureGoogleCookies(bypassHandOffCheck: Bool) async throws -> [SessionCookie] {
         guard presented else { throw SignInBrowserError.notPresented }
+        return try await readAuthenticatedCookies(requireHandOff: !bypassHandOffCheck)
+    }
+
+    private func readAuthenticatedCookies(requireHandOff: Bool) async throws -> [SessionCookie] {
         let rawCookies = await data.cookies().map(SessionCookie.init)
         let allowed = CookieFilter.filterAllowedCookies(rawCookies)
         let extracted = CookieFilter.extractGoogleAuthCookies(from: allowed)
-        guard handingOff || bypassHandOffCheck, CookieFilter.hasMinimumGaiaCookies(extracted) else {
+        guard !requireHandOff || handingOff, CookieFilter.hasMinimumGaiaCookies(extracted) else {
             throw SignInBrowserError.notAuthenticated
         }
         return allowed

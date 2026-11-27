@@ -21,7 +21,7 @@ public enum SendMessageError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-public actor LibGMBackend: MessagesBackend {
+public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
     public nonisolated let events: AsyncStream<ChatEvent>
     private let continuation: AsyncStream<ChatEvent>.Continuation
     private let store: KeychainAuthDataStore
@@ -91,6 +91,16 @@ public actor LibGMBackend: MessagesBackend {
             handleConnectionFailure(error)
             throw error
         }
+    }
+
+    public func refreshCookiesAndReconnect(cookies: [SessionCookie]) async throws {
+        let filtered = CookieFilter.extractGoogleAuthCookies(from: cookies)
+        guard CookieFilter.hasMinimumGaiaCookies(filtered) else {
+            throw PairingFailure.missingCookies
+        }
+        let client = try await ensureClient()
+        await client.authData.setCookies(filtered)
+        try await reconnect()
     }
 
     public func listConversations(count: Int) async throws -> [Conversation] {

@@ -34,3 +34,7 @@ public enum PairingFailure: Error, LocalizedError, Equatable, Sendable {
         }
     }
 }
+
+public protocol SessionRefreshingBackend: Sendable {
+    func refreshCookiesAndReconnect(cookies: [SessionCookie]) async throws
+}

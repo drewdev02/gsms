@@ -98,4 +98,49 @@ struct WebViewSignInTests {
         #expect(data.cleared)
         #expect(!signIn.presented)
     }
+
+    @Test @MainActor func silentRenewalReturnsCookiesWithoutPresentingWhenHandOffCommits() async throws {
+        let data = FakeSignInWebData()
+        data.stored = [
+            HTTPCookie(properties: [
+                .name: "SID", .value: "sid-val", .domain: ".google.com", .path: "/", .secure: true,
+            ])!,
+            HTTPCookie(properties: [
+                .name: "__Secure-1PAPISID", .value: "pap-val", .domain: ".google.com", .path: "/", .secure: true,
+            ])!,
+        ]
+        let signIn = WebViewSignIn(data: data)
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(25))
+            signIn.handleCommittedHost("messages.google.com")
+        }
+
+        let renewed = try await signIn.renewGoogleCookies(
+            timeout: .milliseconds(300),
+            pollInterval: .milliseconds(10)
+        )
+        #expect(renewed.count == 2)
+        #expect(!signIn.presented)
+        #expect(signIn.webView == nil)
+    }
+
+    @Test @MainActor func silentRenewalTimesOutWhenInteractiveSignInRequired() async {
+        let data = FakeSignInWebData()
+        let signIn = WebViewSignIn(data: data)
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(15))
+            signIn.handleCommittedHost("accounts.google.com")
+        }
+
+        await #expect(throws: SignInBrowserError.notAuthenticated) {
+            try await signIn.renewGoogleCookies(
+                timeout: .milliseconds(60),
+                pollInterval: .milliseconds(10)
+            )
+        }
+        #expect(!signIn.presented)
+        #expect(signIn.webView == nil)
+    }
 }
