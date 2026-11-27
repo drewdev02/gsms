@@ -7,6 +7,7 @@ actor FakeBackend: MessagesBackend {
 
     private var paired: Bool
     private(set) var lastDeviceIndex: Int?
+    private(set) var connectCallCount = 0
     private var storedConversations: [Conversation]
 
     init(initiallyPaired: Bool = false) {
@@ -20,11 +21,15 @@ actor FakeBackend: MessagesBackend {
     var isPaired: Bool { paired }
 
     func emit(_ event: ChatEvent) {
+        if case .pairing(.paired) = event {
+            paired = true
+        }
         continuation.yield(event)
     }
 
     func connect() async throws {
         guard paired else { throw PairingFailure.missingCookies }
+        connectCallCount += 1
         continuation.yield(.health(.connected(sessionID: "fake-session")))
         for conv in storedConversations {
             continuation.yield(.conversation(conv))

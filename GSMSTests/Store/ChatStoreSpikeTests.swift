@@ -21,7 +21,7 @@ private final class StubSignInBrowser: SignInBrowser {
 
     func start() async throws { presented = true }
     func close() { presented = false }
-    func captureGoogleCookies() async throws -> [SessionCookie] { cookiesToReturn }
+    func captureGoogleCookies(bypassHandOffCheck: Bool) async throws -> [SessionCookie] { cookiesToReturn }
     func forget() async { close() }
 }
 
@@ -52,6 +52,30 @@ struct ChatStoreSpikeTests {
         #expect(store.pairingPhase == .paired(phoneID: "fake-pixel-9"))
         #expect(store.connectionHealth == .connected(sessionID: "fake-session"))
         #expect(!store.conversations.isEmpty)
+    }
+
+    @Test @MainActor func qrPairingCompletionLoadsConversations() async throws {
+        let backend = FakeBackend(initiallyPaired: false)
+        let store = ChatStore(backend: backend, browser: StubSignInBrowser())
+
+        await store.start()
+        await store.signInFlow.startQRPairing()
+        await backend.emit(.pairing(.paired(phoneID: "qr-phone")))
+        try await Task.sleep(for: .milliseconds(40))
+
+        #expect(store.pairingPhase == .paired(phoneID: "qr-phone"))
+        #expect(!store.conversations.isEmpty)
+    }
+
+    @Test @MainActor func startIsIdempotentAcrossDuplicateWindowCalls() async throws {
+        let backend = FakeBackend(initiallyPaired: true)
+        let store = ChatStore(backend: backend, browser: StubSignInBrowser())
+
+        await store.start()
+        await store.start()
+        try await Task.sleep(for: .milliseconds(25))
+
+        #expect(await backend.connectCallCount == 1)
     }
 
     @Test @MainActor func healthEventsUpdateAndClearPhoneUnreachableBanner() async throws {

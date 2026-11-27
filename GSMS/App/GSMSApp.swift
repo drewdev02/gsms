@@ -7,7 +7,8 @@ struct GSMSApp: App {
     @State private var store: ChatStore
 
     init() {
-        let isDemo = CommandLine.arguments.contains("-uiTestingDemo")
+        let isTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let isDemo = isTestHost || CommandLine.arguments.contains("-uiTestingDemo")
         let backend: any MessagesBackend = isDemo
             ? FakeBackend(initiallyPaired: false)
             : LibGMBackend()

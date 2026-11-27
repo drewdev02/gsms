@@ -6,22 +6,46 @@ import GSMSDomain
 
 struct LibGMEventMapperTests {
     @Test func mapsPairingAndHealthEvents() {
-        let emoji = LibGMEventMapper.map(.gaiaPairingEmoji(emoji: "🚀"), deviceIndex: 1)
+        let emoji = LibGMEventMapper.map(
+            .gaiaPairingEmoji(emoji: "🚀"),
+            deviceIndex: 1,
+            sessionID: "sess-1"
+        )
         #expect(emoji == .pairing(.awaitingEmojiConfirmation(emoji: "🚀", deviceIndex: 1)))
 
-        let qrEvent = LibGMEventMapper.map(.qrCode(url: "https://messages.google.com/web/pair?123"), deviceIndex: 0)
+        let qrEvent = LibGMEventMapper.map(
+            .qrCode(url: "https://messages.google.com/web/pair?123"),
+            deviceIndex: 0,
+            sessionID: "sess-1"
+        )
         #expect(qrEvent == .pairing(.awaitingQRScan(url: "https://messages.google.com/web/pair?123")))
 
-        let paired = LibGMEventMapper.map(.pairSuccessful(phoneID: "phone/1", data: nil), deviceIndex: 0)
+        let paired = LibGMEventMapper.map(
+            .pairSuccessful(phoneID: "phone/1", data: nil),
+            deviceIndex: 0,
+            sessionID: "sess-1"
+        )
         #expect(paired == .pairing(.paired(phoneID: "phone/1")))
 
-        #expect(LibGMEventMapper.map(.phoneNotResponding, deviceIndex: 0) == .health(.phoneUnreachable))
-        #expect(LibGMEventMapper.map(.phoneRespondingAgain, deviceIndex: 0) == .health(.reconnecting))
-        #expect(LibGMEventMapper.map(.listenRecovered, deviceIndex: 0) == .health(.reconnecting))
-        #expect(LibGMEventMapper.map(.gaiaLoggedOut, deviceIndex: 0) == .health(.sessionExpired))
         #expect(
-            LibGMEventMapper.map(.browserActive(sessionID: "sess-1"), deviceIndex: 0)
+            LibGMEventMapper.map(.phoneNotResponding, deviceIndex: 0, sessionID: "sess-1")
+                == .health(.phoneUnreachable)
+        )
+        #expect(
+            LibGMEventMapper.map(.phoneRespondingAgain, deviceIndex: 0, sessionID: "sess-1")
                 == .health(.connected(sessionID: "sess-1"))
+        )
+        #expect(
+            LibGMEventMapper.map(.listenRecovered, deviceIndex: 0, sessionID: "sess-1")
+                == .health(.connected(sessionID: "sess-1"))
+        )
+        #expect(
+            LibGMEventMapper.map(.gaiaLoggedOut, deviceIndex: 0, sessionID: "sess-1")
+                == .health(.sessionExpired)
+        )
+        #expect(
+            LibGMEventMapper.map(.browserActive(sessionID: "sess-2"), deviceIndex: 0, sessionID: "sess-1")
+                == .health(.connected(sessionID: "sess-2"))
         )
     }
 

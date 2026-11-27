@@ -58,7 +58,7 @@ public protocol SignInBrowser: AnyObject {
     var presented: Bool { get }
     func start() async throws
     func close()
-    func captureGoogleCookies() async throws -> [SessionCookie]
+    func captureGoogleCookies(bypassHandOffCheck: Bool) async throws -> [SessionCookie]
     func forget() async
 }
 
@@ -115,18 +115,25 @@ public final class WebViewSignIn: NSObject, SignInBrowser, WKNavigationDelegate,
         await data.removeAll()
     }
 
-    public func markHandOffReached() {
-        handingOff = true
+    public func handleCommittedHost(_ host: String) {
+        let lower = host.lowercased()
+        if lower == "messages.google.com" {
+            handingOff = true
+            webView?.stopLoading()
+        } else if lower.hasPrefix("accounts.google.") || lower == "accounts.youtube.com" {
+            handingOff = false
+        }
     }
 
-    public func captureGoogleCookies() async throws -> [SessionCookie] {
+    public func captureGoogleCookies(bypassHandOffCheck: Bool) async throws -> [SessionCookie] {
         guard presented else { throw SignInBrowserError.notPresented }
-        let sessionCookies = await data.cookies().map(SessionCookie.init)
-        let filtered = CookieFilter.extractGoogleAuthCookies(from: sessionCookies)
-        guard handingOff, CookieFilter.hasMinimumGaiaCookies(filtered) else {
+        let rawCookies = await data.cookies().map(SessionCookie.init)
+        let allowed = CookieFilter.filterAllowedCookies(rawCookies)
+        let extracted = CookieFilter.extractGoogleAuthCookies(from: allowed)
+        guard handingOff || bypassHandOffCheck, CookieFilter.hasMinimumGaiaCookies(extracted) else {
             throw SignInBrowserError.notAuthenticated
         }
-        return sessionCookies
+        return allowed
     }
 
     nonisolated public static func isGoogleSignInHost(_ host: String) -> Bool {
@@ -158,20 +165,14 @@ public final class WebViewSignIn: NSObject, SignInBrowser, WKNavigationDelegate,
                 }
                 return .cancel
             }
-            if url.host()?.lowercased() == "messages.google.com" {
-                handingOff = true
-            }
         }
         return Self.allowInView
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        guard let host = webView.url?.host()?.lowercased() else { return }
-        signInLog.notice("In-app sign-in committed host: \(host, privacy: .public)")
-        if host == "messages.google.com" {
-            handingOff = true
-            webView.stopLoading()
-        }
+        guard let host = webView.url?.host() else { return }
+        signInLog.notice("In-app sign-in committed host: \(host.lowercased(), privacy: .public)")
+        handleCommittedHost(host)
     }
 
     public func webView(

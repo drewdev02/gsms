@@ -3,19 +3,21 @@ import GSMSDomain
 import LibGM
 
 public enum LibGMEventMapper {
-    public static func map(_ event: GMEvent, deviceIndex: Int) -> ChatEvent? {
+    public static func map(_ event: GMEvent, deviceIndex: Int, sessionID: String) -> ChatEvent? {
         if let pairingEvent = mapPairingEvent(event, deviceIndex: deviceIndex) {
             return pairingEvent
         }
         switch event {
         case .gaiaLoggedOut, .listenFatalError:
             return .health(.sessionExpired)
-        case .listenTemporaryError, .listenRecovered, .phoneRespondingAgain:
+        case .listenTemporaryError:
             return .health(.reconnecting)
+        case .listenRecovered, .phoneRespondingAgain:
+            return .health(.connected(sessionID: sessionID))
         case .phoneNotResponding:
             return .health(.phoneUnreachable)
-        case .browserActive(let sessionID):
-            return .health(.connected(sessionID: sessionID))
+        case .browserActive(let activeSessionID):
+            return .health(.connected(sessionID: activeSessionID))
         case .conversation(let conversation):
             return .conversation(mapConversation(conversation))
         case .message(let message, let isOld):
@@ -92,7 +94,8 @@ public enum LibGMEventMapper {
              .outgoingFailedRecipientLostEncryption,
              .outgoingFailedRecipientDidNotDecryptNoMoreRetry,
              .outgoingFailedRecipientNegativeDelivery, .outgoingRestricted,
-             .outgoingFailedToEncrypt:
+             .outgoingFailedToEncrypt,
+             .messageStatusOutgoingFailedEmergencyProtocolDeterminationMessage:
             return .failed
         default:
             return .delivered

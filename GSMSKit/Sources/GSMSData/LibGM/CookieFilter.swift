@@ -4,21 +4,29 @@ import GSMSDomain
 public enum CookieFilter {
     private static let allowedDomains = [".google.com", "google.com", "messages.google.com"]
 
-    public static func extractGoogleAuthCookies(
-        from cookies: [SessionCookie],
+    public static func filterAllowedCookies(
+        _ cookies: [SessionCookie],
         now: Date = Date()
-    ) -> [String: String] {
-        var result: [String: String] = [:]
-        for cookie in cookies {
+    ) -> [SessionCookie] {
+        cookies.filter { cookie in
             if let expiresAt = cookie.expiresAt, expiresAt <= now {
-                continue
+                return false
             }
             let domain = cookie.domain.lowercased()
             let isGoogle = allowedDomains.contains { allowed in
                 let trimmed = allowed.trimmingCharacters(in: CharacterSet(charactersIn: "."))
                 return domain == allowed || domain.hasSuffix(".\(trimmed)")
             }
-            guard isGoogle, !cookie.value.isEmpty else { continue }
+            return isGoogle && !cookie.value.isEmpty
+        }
+    }
+
+    public static func extractGoogleAuthCookies(
+        from cookies: [SessionCookie],
+        now: Date = Date()
+    ) -> [String: String] {
+        var result: [String: String] = [:]
+        for cookie in filterAllowedCookies(cookies, now: now) {
             result[cookie.name] = cookie.value
         }
         return result

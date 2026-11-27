@@ -46,11 +46,15 @@ public actor LibGMBackend: MessagesBackend {
         }
         continuation.yield(.health(.connecting))
         do {
-            try await client.connect()
+            if await client.isConnected {
+                try await client.reconnect()
+            } else {
+                try await client.connect()
+            }
             let sessionID = await client.currentSessionID
             continuation.yield(.health(.connected(sessionID: sessionID)))
         } catch {
-            libGMLog.error("Connect failed: \(Redaction.scrub(error.localizedDescription), privacy: .public)")
+            handleConnectionFailure(error)
             throw error
         }
     }
@@ -61,17 +65,30 @@ public actor LibGMBackend: MessagesBackend {
     }
 
     public func reconnect() async throws {
-        guard let client else { return }
+        let client = try await ensureClient()
+        guard await client.isLoggedIn else {
+            throw PairingFailure.missingCookies
+        }
         continuation.yield(.health(.reconnecting))
-        try await client.reconnect()
-        let sessionID = await client.currentSessionID
-        continuation.yield(.health(.connected(sessionID: sessionID)))
+        do {
+            try await client.reconnect()
+            let sessionID = await client.currentSessionID
+            continuation.yield(.health(.connected(sessionID: sessionID)))
+        } catch {
+            handleConnectionFailure(error)
+            throw error
+        }
     }
 
     public func listConversations(count: Int) async throws -> [Conversation] {
         let client = try await ensureClient()
-        let conversations = try await client.listConversations(count: count)
-        return conversations.map(LibGMEventMapper.mapConversation)
+        do {
+            let conversations = try await client.listConversations(count: count)
+            return conversations.map(LibGMEventMapper.mapConversation)
+        } catch {
+            libGMLog.error("listConversations failed: \(Redaction.scrub(error.localizedDescription), privacy: .public)")
+            throw error
+        }
     }
 
     public func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
@@ -90,8 +107,10 @@ public actor LibGMBackend: MessagesBackend {
             activePairingSession = session
             return emoji
         } catch let error as PairingError {
+            await client.disconnect()
             throw mapPairingError(error)
         } catch {
+            await client.disconnect()
             let safeMessage = Redaction.scrub(error.localizedDescription)
             libGMLog.error("startGaiaPairing error: \(safeMessage, privacy: .public)")
             throw PairingFailure.transport(safeMessage)
@@ -107,15 +126,16 @@ public actor LibGMBackend: MessagesBackend {
             let phoneID = try await client.finishGaiaPairing(session: session)
             activePairingSession = nil
             try await client.saveAuthData(to: store)
-            try await client.reconnect()
-            let sessionID = await client.currentSessionID
-            continuation.yield(.health(.connected(sessionID: sessionID)))
             return phoneID
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as PairingError {
             activePairingSession = nil
+            await client.disconnect()
             throw mapPairingError(error)
         } catch {
             activePairingSession = nil
+            await client.disconnect()
             let safeMessage = Redaction.scrub(error.localizedDescription)
             libGMLog.error("finishGaiaPairing error: \(safeMessage, privacy: .public)")
             throw PairingFailure.transport(safeMessage)
@@ -124,8 +144,10 @@ public actor LibGMBackend: MessagesBackend {
 
     public func cancelGaiaPairing() async throws {
         defer { activePairingSession = nil }
-        guard let client, let session = activePairingSession else { return }
-        try? await client.cancelGaiaPairing(session: session)
+        guard let client else { return }
+        if let session = activePairingSession {
+            try? await client.cancelGaiaPairing(session: session)
+        }
         await client.disconnect()
         continuation.yield(.pairing(.idle))
     }
@@ -135,6 +157,7 @@ public actor LibGMBackend: MessagesBackend {
         do {
             return try await client.startLogin()
         } catch {
+            await client.disconnect()
             let safeMessage = Redaction.scrub(error.localizedDescription)
             libGMLog.error("startQRPairing error: \(safeMessage, privacy: .public)")
             throw PairingFailure.transport(safeMessage)
@@ -175,6 +198,16 @@ public actor LibGMBackend: MessagesBackend {
         return created
     }
 
+    private func handleConnectionFailure(_ error: Error) {
+        let safe = Redaction.scrub(error.localizedDescription)
+        libGMLog.error("Connection failed: \(safe, privacy: .public)")
+        if case GMHTTPError.httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
+            continuation.yield(.health(.sessionExpired))
+        } else {
+            continuation.yield(.health(.disconnected))
+        }
+    }
+
     private func handleRawEvent(_ event: GMEvent) async {
         switch event {
         case .pairSuccessful, .authTokenRefreshed:
@@ -204,7 +237,8 @@ public actor LibGMBackend: MessagesBackend {
             break
         }
 
-        if let mapped = LibGMEventMapper.map(event, deviceIndex: currentDeviceIndex) {
+        let sessionID = await client?.currentSessionID ?? ""
+        if let mapped = LibGMEventMapper.map(event, deviceIndex: currentDeviceIndex, sessionID: sessionID) {
             continuation.yield(mapped)
         }
     }

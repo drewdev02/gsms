@@ -15,6 +15,8 @@ struct SignInPairingView: View {
                 idleActions
             case .waitingForAuth:
                 waitingForAuthView
+            case .startingPairing:
+                ProgressView("Requesting pairing emoji from your phone...")
             case .pairingEmoji(let emoji, let deviceIndex):
                 emojiConfirmationView(emoji: emoji, deviceIndex: deviceIndex)
             case .qrCode(let url):
@@ -75,7 +77,7 @@ struct SignInPairingView: View {
             .disabled(flow.phase == .opening)
 
             Button("Use QR Code instead") {
-                Task { await flow.startQRPairing() }
+                flow.beginQRPairing()
             }
             .buttonStyle(.link)
 
@@ -100,7 +102,7 @@ struct SignInPairingView: View {
             ProgressView("Waiting for Google sign-in...")
             if flow.offerManualConfirm {
                 Button("I've signed in") {
-                    Task { await flow.confirmSignInNow() }
+                    flow.confirmSignInNow()
                 }
                 .buttonStyle(.bordered)
             }
@@ -125,10 +127,17 @@ struct SignInPairingView: View {
                 .font(.callout)
             ProgressView()
                 .controlSize(.small)
-            Button("Cancel") {
-                Task { await flow.cancel() }
+            HStack(spacing: 12) {
+                Button("Try next device") {
+                    flow.tryNextDevice()
+                }
+                .buttonStyle(.bordered)
+
+                Button("Cancel") {
+                    Task { await flow.cancel() }
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
         }
     }
 
@@ -140,7 +149,7 @@ struct SignInPairingView: View {
                 .font(.headline)
             HStack(spacing: 12) {
                 Button("Refresh QR") {
-                    Task { await flow.startQRPairing() }
+                    flow.beginQRPairing()
                 }
                 Button("Back") {
                     Task { await flow.cancel() }
@@ -161,7 +170,7 @@ private struct SignInWebSheet: View {
                 Spacer()
                 if flow.offerManualConfirm {
                     Button("I've signed in") {
-                        Task { await flow.confirmSignInNow() }
+                        flow.confirmSignInNow()
                     }
                     .buttonStyle(.bordered)
                 }
@@ -170,6 +179,13 @@ private struct SignInWebSheet: View {
                 }
             }
             .padding()
+            if let errorMessage = flow.errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
+            }
             Divider()
             if let webView = (flow.browser as? WebViewSignIn)?.webView {
                 WebViewContainer(webView: webView)

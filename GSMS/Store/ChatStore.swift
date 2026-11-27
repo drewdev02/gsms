@@ -15,6 +15,7 @@ final class ChatStore {
     @ObservationIgnored let backend: any MessagesBackend
     private(set) var signInFlow: SignInFlow!
     @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var hasStarted = false
 
     init(
         backend: any MessagesBackend = LibGMBackend(),
@@ -29,6 +30,8 @@ final class ChatStore {
     }
 
     func start() async {
+        guard !hasStarted else { return }
+        hasStarted = true
         startListeningIfNeeded()
         if await backend.isPaired {
             if case .idle = pairingPhase {
@@ -39,6 +42,10 @@ final class ChatStore {
     }
 
     func connectAndLoad() async {
+        guard !isSyncing else { return }
+        if case .connected = connectionHealth, !conversations.isEmpty {
+            return
+        }
         isSyncing = true
         errorMessage = nil
         defer { isSyncing = false }
@@ -96,7 +103,12 @@ final class ChatStore {
     private func handleEvent(_ event: ChatEvent) {
         switch event {
         case .pairing(let phase):
+            let wasPaired: Bool
+            if case .paired = pairingPhase { wasPaired = true } else { wasPaired = false }
             pairingPhase = phase
+            if case .paired = phase, !wasPaired, conversations.isEmpty, !isSyncing {
+                Task { await self.refreshAfterPair() }
+            }
         case .health(let health):
             connectionHealth = health
         case .conversation(let conversation):
@@ -104,6 +116,11 @@ final class ChatStore {
         case .message:
             break
         }
+    }
+
+    private func refreshAfterPair() async {
+        guard !isSyncing else { return }
+        await connectAndLoad()
     }
 
     private func mergeConversations(_ incoming: [Conversation]) {

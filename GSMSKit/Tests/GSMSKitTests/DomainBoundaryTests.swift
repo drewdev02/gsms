@@ -12,12 +12,13 @@ struct DomainBoundaryTests {
         let files = try FileManager.default.contentsOfDirectory(at: domainDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
         #expect(files.count >= 8)
-        let forbidden = ["LibGM", "GMProto", "GMCrypto", "WebKit", "AppKit", "SwiftUI"]
         for file in files {
             let source = try String(contentsOf: file, encoding: .utf8)
-            for mod in forbidden {
-                #expect(!source.contains("import \(mod)"), "Forbidden import \(mod) in \(file.lastPathComponent)")
-            }
+            let imports = source
+                .split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { $0.hasPrefix("import ") }
+            #expect(imports == ["import Foundation"], "Unexpected imports in \(file.lastPathComponent): \(imports)")
         }
     }
 }

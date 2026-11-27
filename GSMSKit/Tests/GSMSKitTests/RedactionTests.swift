@@ -18,4 +18,15 @@ struct RedactionTests {
         #expect(!clean.contains("ya29.a0AfB_secret_token_here"))
         #expect(clean.contains("Bearer [REDACTED]"))
     }
+
+    @Test func scrubsExtendedGoogleCookiesAndFormattedPhones() {
+        let raw = "__Secure-1PSIDTS=ts1; __Secure-3PSIDCC=cc3; SIDCC=sc9; NID=nid2; __Host-GAPS=gap4; +1 (555) 123-4567"
+        let clean = Redaction.scrub(raw)
+        #expect(!clean.contains("ts1"))
+        #expect(!clean.contains("cc3"))
+        #expect(!clean.contains("sc9"))
+        #expect(!clean.contains("nid2"))
+        #expect(!clean.contains("gap4"))
+        #expect(!clean.contains("123-4567"))
+    }
 }
