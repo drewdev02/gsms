@@ -2,6 +2,9 @@ included:
   - GSMS
   - GSMSTests
   - GSMSKit
+excluded:
+  - GSMSKit/.build
+  - GSMSKit/.swiftpm
 disabled_rules:
   - optional_data_string_conversion
   - closure_parameter_position

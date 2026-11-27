@@ -22,6 +22,9 @@ settings:
     Debug:
       GSMS_URL_SCHEME: gsms-debug
       GSMS_DISPLAY_NAME: GSMS Debug
+packages:
+  GSMSKit:
+    path: GSMSKit
 targets:
   GSMS:
     type: application
@@ -29,6 +32,11 @@ targets:
     sources:
       - path: GSMS
         type: syncedFolder
+    dependencies:
+      - package: GSMSKit
+        product: GSMSDomain
+      - package: GSMSKit
+        product: GSMSData
     info:
       path: GSMS/Info.plist
       properties:
