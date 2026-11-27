@@ -47,6 +47,7 @@ targets:
         LSApplicationCategoryType: public.app-category.social-networking
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSMicrophoneUsageDescription: GSMS records voice messages with the microphone when you choose to.
+        NSContactsUsageDescription: GSMS uses Contacts to display contact names and help you start new SMS/RCS conversations.
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).share
             CFBundleURLSchemes: [$(GSMS_URL_SCHEME)]

@@ -35,6 +35,8 @@
 	<string>public.app-category.social-networking</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSContactsUsageDescription</key>
+	<string>GSMS uses Contacts to display contact names and help you start new SMS/RCS conversations.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>GSMS records voice messages with the microphone when you choose to.</string>
 </dict>
