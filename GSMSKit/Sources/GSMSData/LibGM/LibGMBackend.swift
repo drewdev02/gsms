@@ -1,0 +1,228 @@
+import Foundation
+import GSMSDomain
+import LibGM
+import OSLog
+
+private let libGMLog = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.gsms.mac",
+    category: "libgm"
+)
+
+public actor LibGMBackend: MessagesBackend {
+    public nonisolated let events: AsyncStream<ChatEvent>
+    private let continuation: AsyncStream<ChatEvent>.Continuation
+    private let store: KeychainAuthDataStore
+
+    private var client: GMClient?
+    private var activePairingSession: PairingSession?
+    private var currentDeviceIndex: Int = 0
+
+    public init(
+        serviceIdentifier: String = KeychainConfig.serviceIdentifier(
+            bundleIdentifier: Bundle.main.bundleIdentifier
+        )
+    ) {
+        self.store = KeychainAuthDataStore(service: serviceIdentifier)
+        var capturedContinuation: AsyncStream<ChatEvent>.Continuation!
+        self.events = AsyncStream { continuation in
+            capturedContinuation = continuation
+        }
+        self.continuation = capturedContinuation
+    }
+
+    public var isPaired: Bool {
+        get async {
+            if let client {
+                return await client.isLoggedIn
+            }
+            return (try? store.load()) != nil
+        }
+    }
+
+    public func connect() async throws {
+        let client = try await ensureClient()
+        guard await client.isLoggedIn else {
+            throw PairingFailure.missingCookies
+        }
+        continuation.yield(.health(.connecting))
+        do {
+            try await client.connect()
+            let sessionID = await client.currentSessionID
+            continuation.yield(.health(.connected(sessionID: sessionID)))
+        } catch {
+            libGMLog.error("Connect failed: \(Redaction.scrub(error.localizedDescription), privacy: .public)")
+            throw error
+        }
+    }
+
+    public func disconnect() async {
+        await client?.disconnect()
+        continuation.yield(.health(.disconnected))
+    }
+
+    public func reconnect() async throws {
+        guard let client else { return }
+        continuation.yield(.health(.reconnecting))
+        try await client.reconnect()
+        let sessionID = await client.currentSessionID
+        continuation.yield(.health(.connected(sessionID: sessionID)))
+    }
+
+    public func listConversations(count: Int) async throws -> [Conversation] {
+        let client = try await ensureClient()
+        let conversations = try await client.listConversations(count: count)
+        return conversations.map(LibGMEventMapper.mapConversation)
+    }
+
+    public func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
+        let filtered = CookieFilter.extractGoogleAuthCookies(from: cookies)
+        guard CookieFilter.hasMinimumGaiaCookies(filtered) else {
+            throw PairingFailure.missingCookies
+        }
+
+        let client = try await resetClientForPairing()
+        await client.authData.setCookies(filtered)
+        let index = deviceIndex ?? 0
+        currentDeviceIndex = index
+
+        do {
+            let (emoji, session) = try await client.startGaiaPairing(deviceSelectionIndex: index)
+            activePairingSession = session
+            return emoji
+        } catch let error as PairingError {
+            throw mapPairingError(error)
+        } catch {
+            let safeMessage = Redaction.scrub(error.localizedDescription)
+            libGMLog.error("startGaiaPairing error: \(safeMessage, privacy: .public)")
+            throw PairingFailure.transport(safeMessage)
+        }
+    }
+
+    public func finishGaiaPairing() async throws -> String {
+        guard let client, let session = activePairingSession else {
+            throw PairingFailure.cancelled
+        }
+
+        do {
+            let phoneID = try await client.finishGaiaPairing(session: session)
+            activePairingSession = nil
+            try await client.saveAuthData(to: store)
+            try await client.reconnect()
+            let sessionID = await client.currentSessionID
+            continuation.yield(.health(.connected(sessionID: sessionID)))
+            return phoneID
+        } catch let error as PairingError {
+            activePairingSession = nil
+            throw mapPairingError(error)
+        } catch {
+            activePairingSession = nil
+            let safeMessage = Redaction.scrub(error.localizedDescription)
+            libGMLog.error("finishGaiaPairing error: \(safeMessage, privacy: .public)")
+            throw PairingFailure.transport(safeMessage)
+        }
+    }
+
+    public func cancelGaiaPairing() async throws {
+        defer { activePairingSession = nil }
+        guard let client, let session = activePairingSession else { return }
+        try? await client.cancelGaiaPairing(session: session)
+        await client.disconnect()
+        continuation.yield(.pairing(.idle))
+    }
+
+    public func startQRPairing() async throws -> String {
+        let client = try await resetClientForPairing()
+        do {
+            return try await client.startLogin()
+        } catch {
+            let safeMessage = Redaction.scrub(error.localizedDescription)
+            libGMLog.error("startQRPairing error: \(safeMessage, privacy: .public)")
+            throw PairingFailure.transport(safeMessage)
+        }
+    }
+
+    public func unpair() async throws {
+        activePairingSession = nil
+        if let client {
+            try? await client.unpair()
+            await client.disconnect()
+        }
+        try? store.delete()
+        self.client = nil
+        continuation.yield(.pairing(.idle))
+        continuation.yield(.health(.disconnected))
+    }
+
+    private func ensureClient() async throws -> GMClient {
+        if let client { return client }
+        let savedAuth = try store.load()
+        let created = await GMClient(authData: savedAuth, autoReconnectAfterPairing: true)
+        await created.setEventHandler { [weak self] event in
+            await self?.handleRawEvent(event)
+        }
+        self.client = created
+        return created
+    }
+
+    private func resetClientForPairing() async throws -> GMClient {
+        await client?.disconnect()
+        activePairingSession = nil
+        let created = await GMClient(authData: nil, autoReconnectAfterPairing: true)
+        await created.setEventHandler { [weak self] event in
+            await self?.handleRawEvent(event)
+        }
+        self.client = created
+        return created
+    }
+
+    private func handleRawEvent(_ event: GMEvent) async {
+        switch event {
+        case .pairSuccessful, .authTokenRefreshed:
+            if let client {
+                do {
+                    try await client.saveAuthData(to: store)
+                } catch {
+                    let safe = Redaction.scrub(error.localizedDescription)
+                    libGMLog.error("Keychain save failed: \(safe, privacy: .public)")
+                }
+            }
+        case .httpError(let info):
+            libGMLog.error(
+                "HTTP error \(info.statusCode, privacy: .public) on \(info.action, privacy: .public)"
+            )
+        case .requestError(let info):
+            libGMLog.error("Request error on \(info.action, privacy: .public)")
+        case .listenTemporaryError(let error):
+            libGMLog.notice(
+                "Temporary listen error: \(Redaction.scrub(error.localizedDescription), privacy: .public)"
+            )
+        case .listenFatalError(let error):
+            libGMLog.error(
+                "Fatal listen error: \(Redaction.scrub(error.localizedDescription), privacy: .public)"
+            )
+        default:
+            break
+        }
+
+        if let mapped = LibGMEventMapper.map(event, deviceIndex: currentDeviceIndex) {
+            continuation.yield(mapped)
+        }
+    }
+
+    private func mapPairingError(_ error: PairingError) -> PairingFailure {
+        switch error {
+        case .noCookies:
+            return .missingCookies
+        case .noDevicesFound:
+            return .noDevicesFound
+        case .incorrectEmoji:
+            return .incorrectEmoji
+        case .pairingCancelled:
+            return .cancelled
+        case .pairingTimeout, .pairingInitTimeout:
+            return .timedOut
+        default:
+            return .transport(Redaction.scrub(error.localizedDescription))
+        }
+    }
+}
