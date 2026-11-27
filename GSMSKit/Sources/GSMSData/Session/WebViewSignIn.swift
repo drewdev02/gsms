@@ -1,0 +1,192 @@
+import AppKit
+import Foundation
+import GSMSDomain
+import Observation
+import OSLog
+import WebKit
+
+private let signInLog = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.gsms.mac",
+    category: "signin"
+)
+
+public enum SignInBrowserError: Error, LocalizedError, Equatable, Sendable {
+    case notPresented
+    case notAuthenticated
+
+    public var errorDescription: String? {
+        switch self {
+        case .notPresented:
+            return "Sign-in window is not open."
+        case .notAuthenticated:
+            return "Google sign-in has not completed yet."
+        }
+    }
+}
+
+@MainActor
+public protocol SignInWebData: AnyObject {
+    func cookies() async -> [HTTPCookie]
+    func removeAll() async
+}
+
+extension WKWebsiteDataStore: SignInWebData {
+    public func cookies() async -> [HTTPCookie] {
+        await httpCookieStore.allCookies()
+    }
+
+    public func removeAll() async {
+        await removeData(ofTypes: Self.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+}
+
+extension SessionCookie {
+    public init(_ cookie: HTTPCookie) {
+        self.init(
+            name: cookie.name,
+            value: cookie.value,
+            domain: cookie.domain,
+            path: cookie.path,
+            isSecure: cookie.isSecure,
+            expiresAt: cookie.expiresDate
+        )
+    }
+}
+
+@MainActor
+public protocol SignInBrowser: AnyObject {
+    var presented: Bool { get }
+    func start() async throws
+    func close()
+    func captureGoogleCookies() async throws -> [SessionCookie]
+    func forget() async
+}
+
+@MainActor
+@Observable
+public final class WebViewSignIn: NSObject, SignInBrowser, WKNavigationDelegate, WKUIDelegate {
+    #if DEBUG
+    public static let storeID = UUID(uuidString: "7B2E41C0-1A2F-4D88-9F02-E5A3C6018D11")!
+    #else
+    public static let storeID = UUID(uuidString: "7B2E41C0-1A2F-4D88-9F02-E5A3C6018D10")!
+    #endif
+
+    static let startURL = URL(
+        string: "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmessages.google.com%2Fweb%2F"
+    )!
+
+    private static let allowInView =
+        WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.download.rawValue + 1) ?? .allow
+
+    public private(set) var presented = false
+    public private(set) var handingOff = false
+    public private(set) var webView: WKWebView?
+
+    @ObservationIgnored private let data: any SignInWebData
+
+    public init(data: any SignInWebData = WKWebsiteDataStore(forIdentifier: WebViewSignIn.storeID)) {
+        self.data = data
+    }
+
+    public func start() async throws {
+        close()
+        signInLog.notice("In-app Google sign-in started")
+        if let store = data as? WKWebsiteDataStore {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = store
+            let web = WKWebView(frame: .zero, configuration: config)
+            web.navigationDelegate = self
+            web.uiDelegate = self
+            web.load(URLRequest(url: Self.startURL))
+            webView = web
+        }
+        presented = true
+    }
+
+    public func close() {
+        webView?.stopLoading()
+        webView = nil
+        presented = false
+        handingOff = false
+    }
+
+    public func forget() async {
+        close()
+        await data.removeAll()
+    }
+
+    public func markHandOffReached() {
+        handingOff = true
+    }
+
+    public func captureGoogleCookies() async throws -> [SessionCookie] {
+        guard presented else { throw SignInBrowserError.notPresented }
+        let sessionCookies = await data.cookies().map(SessionCookie.init)
+        let filtered = CookieFilter.extractGoogleAuthCookies(from: sessionCookies)
+        guard handingOff, CookieFilter.hasMinimumGaiaCookies(filtered) else {
+            throw SignInBrowserError.notAuthenticated
+        }
+        return sessionCookies
+    }
+
+    nonisolated public static func isGoogleSignInHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        return lower.hasPrefix("accounts.google.")
+            || ["accounts.youtube.com", "messages.google.com"].contains(lower)
+    }
+
+    nonisolated public static func staysInView(_ url: URL, linkClick: Bool) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        if scheme == "about" { return true }
+        guard scheme == "https" else { return false }
+        return isGoogleSignInHost(url.host() ?? "") || !linkClick
+    }
+
+    nonisolated public static func opensInBrowser(_ url: URL) -> Bool {
+        ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor action: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        guard let url = action.request.url else { return .cancel }
+        if action.targetFrame?.isMainFrame != false {
+            guard Self.staysInView(url, linkClick: action.navigationType == .linkActivated) else {
+                if Self.opensInBrowser(url) {
+                    NSWorkspace.shared.open(url)
+                }
+                return .cancel
+            }
+            if url.host()?.lowercased() == "messages.google.com" {
+                handingOff = true
+            }
+        }
+        return Self.allowInView
+    }
+
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let host = webView.url?.host()?.lowercased() else { return }
+        signInLog.notice("In-app sign-in committed host: \(host, privacy: .public)")
+        if host == "messages.google.com" {
+            handingOff = true
+            webView.stopLoading()
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for action: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = action.request.url {
+            if Self.staysInView(url, linkClick: true) {
+                webView.load(URLRequest(url: url))
+            } else if Self.opensInBrowser(url) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        return nil
+    }
+}
