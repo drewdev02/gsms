@@ -2,30 +2,70 @@ import Foundation
 import GSMSData
 import GSMSDomain
 import Observation
+import OSLog
+
+let chatStoreLog = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.gsms.mac",
+    category: "chatstore"
+)
 
 @MainActor
 @Observable
 final class ChatStore {
+    let conversationsModel = ConversationsModel()
+    let timelineModel = TimelineModel()
+    let draftsModel = DraftsModel()
+    let connectionModel = ConnectionModel()
+
     private(set) var pairingPhase: PairingPhase = .idle
-    private(set) var connectionHealth: ConnectionHealth = .disconnected
-    private(set) var conversations: [Conversation] = []
+    private(set) var selectedConversationID: ConversationID?
+    private(set) var contacts: [Contact] = []
     private(set) var isSyncing = false
-    private(set) var errorMessage: String?
+    private(set) var isWindowVisible = true
+
+    var connectionHealth: ConnectionHealth { connectionModel.health }
+    var conversations: [Conversation] { conversationsModel.all }
+    var errorMessage: String? {
+        get { connectionModel.errorMessage }
+        set { connectionModel.errorMessage = newValue }
+    }
+
+    var selectedConversation: Conversation? {
+        guard let selectedConversationID else { return nil }
+        return conversationsModel.all.first { $0.id == selectedConversationID }
+    }
 
     @ObservationIgnored let backend: any MessagesBackend
+    @ObservationIgnored private let sessionRenewer: (any SessionRenewing)?
+    @ObservationIgnored let snapshotStore: LaunchSnapshotStore?
+    @ObservationIgnored let contactsResolver: (any ContactsResolving)?
+    @ObservationIgnored var onIncomingNotification: (@MainActor (Message) -> Void)?
+
     private(set) var signInFlow: SignInFlow!
     @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
     @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var didAttemptSilentRenewal = false
+    @ObservationIgnored var lastTypingSentAt: Date = .distantPast
 
     init(
         backend: any MessagesBackend = LibGMBackend(),
-        browser: any SignInBrowser = WebViewSignIn()
+        browser: any SignInBrowser = WebViewSignIn(),
+        sessionRenewer: (any SessionRenewing)? = nil,
+        snapshotStore: LaunchSnapshotStore? = nil,
+        contactsResolver: (any ContactsResolving)? = nil,
+        onIncomingNotification: (@MainActor (Message) -> Void)? = nil
     ) {
         self.backend = backend
+        self.sessionRenewer = sessionRenewer ?? (browser as? any SessionRenewing)
+        self.snapshotStore = snapshotStore
+        self.contactsResolver = contactsResolver
+        self.onIncomingNotification = onIncomingNotification
         self.signInFlow = SignInFlow(browser: browser, backend: backend) { [weak self] phoneID in
             guard let self else { return }
             self.pairingPhase = .paired(phoneID: phoneID)
             await self.connectAndLoad()
+            await self.refreshContacts()
         }
     }
 
@@ -33,61 +73,92 @@ final class ChatStore {
         guard !hasStarted else { return }
         hasStarted = true
         startListeningIfNeeded()
+        await hydrateFromSnapshotIfAvailable()
+
         if await backend.isPaired {
             if case .idle = pairingPhase {
                 pairingPhase = .paired(phoneID: "Keychain Session")
             }
             await connectAndLoad()
+            await refreshContacts()
         }
     }
 
     func connectAndLoad() async {
         guard !isSyncing else { return }
-        if case .connected = connectionHealth, !conversations.isEmpty {
+        if case .connected = connectionModel.health, !conversationsModel.all.isEmpty {
             return
         }
         isSyncing = true
-        errorMessage = nil
+        connectionModel.errorMessage = nil
         defer { isSyncing = false }
         do {
             try await backend.connect()
-            let fetched = try await backend.listConversations(count: 25)
-            mergeConversations(fetched)
+            let inbox = try await backend.listConversations(count: 50, folder: .inbox)
+            conversationsModel.merge(inbox)
+            let archived = (try? await backend.listConversations(count: 25, folder: .archived)) ?? []
+            conversationsModel.merge(archived)
+            if let selectedConversationID {
+                await loadInitialMessagesIfNeeded(for: selectedConversationID)
+            }
+            scheduleSnapshotSave()
         } catch {
-            errorMessage = Redaction.scrub(error.localizedDescription)
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
         }
     }
 
     func refreshConversations() async {
         isSyncing = true
-        errorMessage = nil
+        connectionModel.errorMessage = nil
         defer { isSyncing = false }
         do {
-            let fetched = try await backend.listConversations(count: 25)
-            mergeConversations(fetched)
+            let folder = conversationsModel.selectedFolder
+            let fetched = try await backend.listConversations(count: 50, folder: folder)
+            conversationsModel.merge(fetched)
+            scheduleSnapshotSave()
         } catch {
-            errorMessage = Redaction.scrub(error.localizedDescription)
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
         }
     }
 
     func reconnect() async {
-        errorMessage = nil
+        connectionModel.cancelReconnect()
+        connectionModel.errorMessage = nil
         do {
             try await backend.reconnect()
-            let fetched = try await backend.listConversations(count: 25)
-            mergeConversations(fetched)
+            await refreshConversations()
         } catch {
-            errorMessage = Redaction.scrub(error.localizedDescription)
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
         }
     }
 
     func signOut() async {
-        errorMessage = nil
+        connectionModel.reset()
+        snapshotSaveTask?.cancel()
+        snapshotSaveTask = nil
+        try? await snapshotStore?.clear()
         try? await signInFlow.signOut()
-        conversations = []
+        conversationsModel.reset()
+        timelineModel.reset()
+        draftsModel.reset()
+        selectedConversationID = nil
+        contacts = []
+        didAttemptSilentRenewal = false
         pairingPhase = .idle
-        connectionHealth = .disconnected
     }
+
+    func windowVisibilityChanged(_ visible: Bool) {
+        isWindowVisible = visible
+        connectionModel.updateActivityAssertion(windowVisible: visible)
+    }
+
+    func setSilentRenewalAttempted(_ attempted: Bool) {
+        didAttemptSilentRenewal = attempted
+    }
+
+    var silentRenewalAttempted: Bool { didAttemptSilentRenewal }
+
+    var activeSessionRenewer: (any SessionRenewing)? { sessionRenewer }
 
     private func startListeningIfNeeded() {
         guard eventTask == nil else { return }
@@ -100,34 +171,56 @@ final class ChatStore {
         }
     }
 
-    private func handleEvent(_ event: ChatEvent) {
-        switch event {
-        case .pairing(let phase):
-            let wasPaired: Bool
-            if case .paired = pairingPhase { wasPaired = true } else { wasPaired = false }
-            pairingPhase = phase
-            if case .paired = phase, !wasPaired, conversations.isEmpty, !isSyncing {
-                Task { await self.refreshAfterPair() }
-            }
-        case .health(let health):
-            connectionHealth = health
-        case .conversation(let conversation):
-            mergeConversations([conversation])
-        case .message, .typing, .simCards:
-            break
+    private func hydrateFromSnapshotIfAvailable() async {
+        guard let snapshotStore, let snapshot = try? await snapshotStore.load() else {
+            return
+        }
+        conversationsModel.hydrateOverlays(
+            pinned: snapshot.pinnedConversationIDs,
+            unreadOverlay: snapshot.unreadOverlayIDs
+        )
+        conversationsModel.merge(snapshot.conversations)
+        timelineModel.hydrate(snapshot.messagesByConversation)
+        draftsModel.hydrate(snapshot.drafts)
+        connectionModel.updateSIMCards(snapshot.simCards)
+        if selectedConversationID == nil {
+            selectedConversationID = snapshot.lastSelectedConversationID
         }
     }
 
-    private func refreshAfterPair() async {
-        guard !isSyncing else { return }
-        await connectAndLoad()
+    func scheduleSnapshotSave() {
+        guard let snapshotStore else { return }
+        snapshotSaveTask?.cancel()
+        snapshotSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled else { return }
+            let trimmedMessages = Dictionary(
+                uniqueKeysWithValues: self.timelineModel.messagesByConversation.map { key, msgs in
+                    (key, Array(msgs.suffix(30)))
+                }
+            )
+            let snapshot = LaunchSnapshot(
+                conversations: Array(self.conversationsModel.all.prefix(100)),
+                messagesByConversation: trimmedMessages,
+                simCards: self.connectionModel.simCards,
+                drafts: self.draftsModel.draftsByConversation,
+                pinnedConversationIDs: self.conversationsModel.pinnedIDs,
+                unreadOverlayIDs: self.conversationsModel.unreadOverlayIDs,
+                lastSelectedConversationID: self.selectedConversationID
+            )
+            try? await snapshotStore.save(snapshot)
+        }
     }
 
-    private func mergeConversations(_ incoming: [Conversation]) {
-        var byID = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
-        for conv in incoming {
-            byID[conv.id] = conv
-        }
-        conversations = byID.values.sorted { $0.lastMessageAt > $1.lastMessageAt }
+    func applyPairingPhase(_ phase: PairingPhase) {
+        pairingPhase = phase
+    }
+
+    func updateSelectedConversationID(_ id: ConversationID?) {
+        selectedConversationID = id
+    }
+
+    func updateContacts(_ newContacts: [Contact]) {
+        contacts = newContacts
     }
 }

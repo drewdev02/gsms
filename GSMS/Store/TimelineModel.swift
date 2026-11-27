@@ -99,6 +99,10 @@ final class TimelineModel {
         return pending
     }
 
+    func removeFailedMessage(id: MessageID, in conversationID: ConversationID) {
+        messagesByConversation[conversationID]?.removeAll { $0.id == id }
+    }
+
     func reconcileIncomingMessage(_ message: Message) {
         guard !message.isTombstone else { return }
         var list = messagesByConversation[message.conversationID] ?? []

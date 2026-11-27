@@ -1,0 +1,242 @@
+import Foundation
+import GSMSData
+import GSMSDomain
+
+extension ChatStore {
+    func selectConversation(_ id: ConversationID?) async {
+        updateSelectedConversationID(id)
+        scheduleSnapshotSave()
+        guard let id else { return }
+        await loadInitialMessagesIfNeeded(for: id)
+        await markConversationReadIfNeeded(id)
+    }
+
+    func loadInitialMessagesIfNeeded(for conversationID: ConversationID) async {
+        guard !timelineModel.isLoading(for: conversationID) else { return }
+        timelineModel.setLoading(true, for: conversationID)
+        defer { timelineModel.setLoading(false, for: conversationID) }
+        do {
+            let page = try await backend.fetchMessagesPage(
+                conversationID: conversationID,
+                count: 35,
+                cursor: nil
+            )
+            timelineModel.replaceFirstPage(page, for: conversationID)
+            scheduleSnapshotSave()
+        } catch {
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+        }
+    }
+
+    func loadMoreHistory(for conversationID: ConversationID) async {
+        guard timelineModel.hasMore(for: conversationID),
+              !timelineModel.isLoading(for: conversationID),
+              let cursor = timelineModel.cursor(for: conversationID) else {
+            return
+        }
+        timelineModel.setLoading(true, for: conversationID)
+        defer { timelineModel.setLoading(false, for: conversationID) }
+        do {
+            let page = try await backend.fetchMessagesPage(
+                conversationID: conversationID,
+                count: 35,
+                cursor: cursor
+            )
+            timelineModel.prependPage(page, for: conversationID)
+        } catch {
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+        }
+    }
+
+    func sendCurrentDraft(forceRCS: Bool = false) async {
+        guard let conversationID = selectedConversationID else { return }
+        let draft = draftsModel.draft(for: conversationID)
+        let body = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+
+        let tempID = UUID().uuidString.lowercased()
+        let conv = conversationsModel.all.first { $0.id == conversationID }
+        let participantID = conv?.defaultOutgoingParticipantID ?? ""
+        let defaultSIM = connectionModel.simCards.first(where: \.isDefault)?.simNumber
+        let simNumber = draft.selectedSIMNumber ?? conv?.simNumber ?? defaultSIM
+
+        draftsModel.clearSentDraft(for: conversationID)
+        timelineModel.beginOptimisticSend(
+            conversationID: conversationID,
+            text: body,
+            temporaryID: tempID,
+            participantID: participantID,
+            replyToMessageID: draft.replyToMessageID?.rawValue
+        )
+        scheduleSnapshotSave()
+
+        let request = SendMessageRequest(
+            conversationID: conversationID,
+            text: body,
+            temporaryID: tempID,
+            participantID: participantID,
+            simNumber: simNumber,
+            forceRCS: forceRCS,
+            replyToMessageID: draft.replyToMessageID?.rawValue
+        )
+        await dispatchSend(request)
+    }
+
+    func retryMessage(_ message: Message) async {
+        let tempID = UUID().uuidString.lowercased()
+        let conv = conversationsModel.all.first { $0.id == message.conversationID }
+        let draft = draftsModel.draft(for: message.conversationID)
+        let defaultSIM = connectionModel.simCards.first(where: \.isDefault)?.simNumber
+        let simNumber = draft.selectedSIMNumber ?? conv?.simNumber ?? defaultSIM
+
+        timelineModel.removeFailedMessage(id: message.id, in: message.conversationID)
+        timelineModel.beginOptimisticSend(
+            conversationID: message.conversationID,
+            text: message.body,
+            temporaryID: tempID,
+            participantID: message.participantID,
+            replyToMessageID: message.replyToMessageID
+        )
+        let request = SendMessageRequest(
+            conversationID: message.conversationID,
+            text: message.body,
+            temporaryID: tempID,
+            participantID: message.participantID,
+            simNumber: simNumber,
+            forceRCS: false,
+            replyToMessageID: message.replyToMessageID
+        )
+        await dispatchSend(request)
+    }
+
+    func notifyTypingIfNeeded(for conversationID: ConversationID, isTyping: Bool) {
+        if isTyping && Date().timeIntervalSince(lastTypingSentAt) < 3 {
+            return
+        }
+        lastTypingSentAt = isTyping ? Date() : .distantPast
+        let conv = conversationsModel.all.first { $0.id == conversationID }
+        let sim = draftsModel.draft(for: conversationID).selectedSIMNumber ?? conv?.simNumber
+        Task {
+            try? await backend.setTyping(conversationID: conversationID, isTyping: isTyping, simNumber: sim)
+        }
+    }
+
+    func togglePin(for conversationID: ConversationID) {
+        let next = !conversationsModel.isPinned(conversationID)
+        conversationsModel.setPinned(next, for: conversationID)
+        scheduleSnapshotSave()
+    }
+
+    func toggleLocalUnread(for conversationID: ConversationID) async {
+        guard let conv = conversationsModel.all.first(where: { $0.id == conversationID }) else { return }
+        if conversationsModel.isEffectiveUnread(conv) {
+            await markConversationReadIfNeeded(conversationID)
+            conversationsModel.clearUnread(for: conversationID)
+        } else {
+            conversationsModel.setLocalUnread(true, for: conversationID)
+        }
+        scheduleSnapshotSave()
+    }
+
+    func toggleMute(for conversationID: ConversationID) async {
+        guard let conv = conversationsModel.all.first(where: { $0.id == conversationID }) else { return }
+        let next = !conv.isMuted
+        conversationsModel.updateMute(next, for: conversationID)
+        scheduleSnapshotSave()
+        do {
+            try await backend.setConversationMuted(conversationID: conversationID, isMuted: next)
+        } catch {
+            conversationsModel.updateMute(!next, for: conversationID)
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+        }
+    }
+
+    func toggleArchive(for conversationID: ConversationID) async {
+        guard let conv = conversationsModel.all.first(where: { $0.id == conversationID }) else { return }
+        let next = !conv.isArchived
+        conversationsModel.updateArchived(next, for: conversationID)
+        if next, selectedConversationID == conversationID {
+            updateSelectedConversationID(nil)
+        }
+        scheduleSnapshotSave()
+        do {
+            try await backend.setConversationArchived(conversationID: conversationID, archived: next)
+        } catch {
+            conversationsModel.updateArchived(!next, for: conversationID)
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+        }
+    }
+
+    func deleteConversation(_ conversationID: ConversationID) async {
+        do {
+            try await backend.deleteConversation(conversationID: conversationID)
+            conversationsModel.remove(id: conversationID)
+            timelineModel.removeConversation(conversationID)
+            draftsModel.removeDraft(for: conversationID)
+            if selectedConversationID == conversationID {
+                updateSelectedConversationID(nil)
+            }
+            scheduleSnapshotSave()
+        } catch {
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+        }
+    }
+
+    func refreshContacts() async {
+        let gmContacts = (try? await backend.listContacts()) ?? []
+        let macContacts = await contactsResolver?.fetchContacts() ?? []
+        updateContacts(MacContactsResolver.merge(gmContacts: gmContacts, macContacts: macContacts))
+    }
+
+    @discardableResult
+    func startNewConversation(
+        numbers: [String],
+        rcsGroupName: String? = nil,
+        createRCSGroup: Bool = false
+    ) async -> Conversation? {
+        let cleaned = numbers
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return nil }
+        do {
+            let conv = try await backend.getOrCreateConversation(
+                numbers: cleaned,
+                rcsGroupName: rcsGroupName,
+                createRCSGroup: createRCSGroup || cleaned.count > 1
+            )
+            conversationsModel.merge([conv])
+            await selectConversation(conv.id)
+            return conv
+        } catch {
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+            return nil
+        }
+    }
+
+    func markConversationReadIfNeeded(_ conversationID: ConversationID) async {
+        conversationsModel.clearUnread(for: conversationID)
+        scheduleSnapshotSave()
+        guard let latestID = timelineModel.messages(for: conversationID).last?.id else { return }
+        try? await backend.markRead(conversationID: conversationID, messageID: latestID)
+    }
+
+    func markAllConversationsRead() async {
+        let unreadIDs = conversationsModel.all.compactMap { conv in
+            conversationsModel.isEffectiveUnread(conv) ? conv.id : nil
+        }
+        for id in unreadIDs {
+            await markConversationReadIfNeeded(id)
+        }
+    }
+
+    private func dispatchSend(_ request: SendMessageRequest) async {
+        do {
+            try await backend.sendMessage(request)
+        } catch {
+            let safe = Redaction.scrub(error.localizedDescription)
+            timelineModel.markSendFailed(temporaryID: request.temporaryID, in: request.conversationID, reason: safe)
+            connectionModel.errorMessage = safe
+            scheduleSnapshotSave()
+        }
+    }
+}
