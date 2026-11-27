@@ -1,0 +1,14 @@
+included:
+  - GSMS
+  - GSMSTests
+  - GSMSKit
+disabled_rules:
+  - optional_data_string_conversion
+  - closure_parameter_position
+  - opening_brace
+  - trailing_comma
+identifier_name:
+  min_length: 2
+  excluded: [x, y]
+type_name:
+  excluded: [ID]

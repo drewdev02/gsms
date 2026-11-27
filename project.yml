@@ -1,0 +1,72 @@
+name: GSMS
+options:
+  xcodeVersion: "27.0"
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    STRING_CATALOG_GENERATE_SYMBOLS: YES
+    ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GSMS_URL_SCHEME: gsms
+    GSMS_DISPLAY_NAME: GSMS
+  configs:
+    Debug:
+      GSMS_URL_SCHEME: gsms-debug
+      GSMS_DISPLAY_NAME: GSMS Debug
+targets:
+  GSMS:
+    type: application
+    platform: macOS
+    sources:
+      - path: GSMS
+        type: syncedFolder
+    info:
+      path: GSMS/Info.plist
+      properties:
+        CFBundleName: $(GSMS_DISPLAY_NAME)
+        CFBundleDisplayName: $(GSMS_DISPLAY_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.social-networking
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSMicrophoneUsageDescription: GSMS records voice messages with the microphone when you choose to.
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).share
+            CFBundleURLSchemes: [$(GSMS_URL_SCHEME)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.gsms.mac
+        CODE_SIGN_ENTITLEMENTS: GSMS/GSMS.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.gsms.mac.debug
+          ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDebug
+  GSMSTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: GSMSTests
+        type: syncedFolder
+    dependencies:
+      - target: GSMS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  GSMS:
+    build:
+      targets:
+        GSMS: all
+        GSMSTests: [test]
+    test:
+      targets: [GSMSTests]
