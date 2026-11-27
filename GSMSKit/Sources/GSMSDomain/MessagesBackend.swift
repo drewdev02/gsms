@@ -72,4 +72,8 @@ public protocol ContactsBackend: Sendable {
     ) async throws -> Conversation
 }
 
-public typealias MessagesBackend = ConnectionBackend & PairingBackend
+public typealias MessagesBackend = ConnectionBackend
+    & PairingBackend
+    & TimelineBackend
+    & ConversationBackend
+    & ContactsBackend

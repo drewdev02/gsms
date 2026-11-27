@@ -113,7 +113,7 @@ final class ChatStore {
             connectionHealth = health
         case .conversation(let conversation):
             mergeConversations([conversation])
-        case .message:
+        case .message, .typing, .simCards:
             break
         }
     }

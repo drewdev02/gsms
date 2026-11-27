@@ -1,24 +1,41 @@
 import Foundation
 import GSMSDomain
 
-actor FakeBackend: MessagesBackend {
+actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
     nonisolated let events: AsyncStream<ChatEvent>
     private let continuation: AsyncStream<ChatEvent>.Continuation
 
     private var paired: Bool
     private(set) var lastDeviceIndex: Int?
     private(set) var connectCallCount = 0
-    private var storedConversations: [Conversation]
+    private(set) var sentRequests: [SendMessageRequest] = []
+    private(set) var markedReadIDs: [(ConversationID, MessageID)] = []
 
-    init(initiallyPaired: Bool = false) {
+    private var storedConversations: [Conversation]
+    private var storedMessages: [ConversationID: [Message]]
+    private var storedContacts: [Contact]
+    private var storedSIMs: [SIMInfo]
+    private var failNextSendError: Error?
+
+    init(
+        initiallyPaired: Bool = false,
+        longHistory: Bool = false
+    ) {
         self.paired = initiallyPaired
         self.storedConversations = Self.demoConversations
+        self.storedMessages = Self.makeDemoMessages(longHistory: longHistory)
+        self.storedContacts = Self.demoContacts
+        self.storedSIMs = Self.demoSIMs
         var captured: AsyncStream<ChatEvent>.Continuation!
         self.events = AsyncStream { captured = $0 }
         self.continuation = captured
     }
 
     var isPaired: Bool { paired }
+
+    func setNextSendError(_ error: Error?) {
+        failNextSendError = error
+    }
 
     func emit(_ event: ChatEvent) {
         if case .pairing(.paired) = event {
@@ -31,6 +48,7 @@ actor FakeBackend: MessagesBackend {
         guard paired else { throw PairingFailure.missingCookies }
         connectCallCount += 1
         continuation.yield(.health(.connected(sessionID: "fake-session")))
+        continuation.yield(.simCards(storedSIMs))
         for conv in storedConversations {
             continuation.yield(.conversation(conv))
         }
@@ -44,8 +62,167 @@ actor FakeBackend: MessagesBackend {
         try await connect()
     }
 
+    func refreshCookiesAndReconnect(cookies: [SessionCookie]) async throws {
+        guard !cookies.isEmpty else { throw PairingFailure.missingCookies }
+        try await reconnect()
+    }
+
     func listConversations(count: Int) async throws -> [Conversation] {
-        Array(storedConversations.prefix(count))
+        try await listConversations(count: count, folder: .inbox)
+    }
+
+    func listConversations(count: Int, folder: ConversationFolder) async throws -> [Conversation] {
+        let filtered = storedConversations.filter { conv in
+            folder == .archived ? conv.isArchived : !conv.isArchived
+        }
+        return Array(filtered.prefix(count))
+    }
+
+    func fetchMessagesPage(
+        conversationID: ConversationID,
+        count: Int,
+        cursor: MessageCursor?
+    ) async throws -> MessagesPage {
+        let all = (storedMessages[conversationID] ?? []).sorted { $0.sentAt < $1.sentAt }
+        let eligible: [Message]
+        if let cursor {
+            eligible = all.filter { $0.sentAt.timeIntervalSince1970 < Double(cursor.lastItemTimestamp) }
+        } else {
+            eligible = all
+        }
+        let slice = Array(eligible.suffix(count))
+        let hasEarlier = eligible.count > slice.count
+        let nextCursor: MessageCursor? = hasEarlier ? slice.first.map { msg in
+            MessageCursor(lastItemID: msg.id.rawValue, lastItemTimestamp: Int64(msg.sentAt.timeIntervalSince1970))
+        } : nil
+        return MessagesPage(messages: slice, nextCursor: nextCursor)
+    }
+
+    func sendMessage(_ request: SendMessageRequest) async throws {
+        sentRequests.append(request)
+        if let failNextSendError {
+            self.failNextSendError = nil
+            throw failNextSendError
+        }
+        let echoed = Message(
+            id: MessageID(rawValue: "srv-\(request.temporaryID)"),
+            temporaryID: request.temporaryID,
+            conversationID: request.conversationID,
+            senderName: "Me",
+            participantID: request.participantID,
+            isOutgoing: true,
+            body: request.text,
+            sentAt: Date(),
+            status: .sent,
+            replyToMessageID: request.replyToMessageID
+        )
+        var list = storedMessages[request.conversationID] ?? []
+        list.append(echoed)
+        storedMessages[request.conversationID] = list
+        continuation.yield(.message(echoed, isOld: false))
+    }
+
+    func markRead(conversationID: ConversationID, messageID: MessageID) async throws {
+        markedReadIDs.append((conversationID, messageID))
+        if let idx = storedConversations.firstIndex(where: { $0.id == conversationID }) {
+            let conv = storedConversations[idx]
+            storedConversations[idx] = Conversation(
+                id: conv.id,
+                stableID: conv.stableID,
+                title: conv.title,
+                snippet: conv.snippet,
+                lastMessageAt: conv.lastMessageAt,
+                unreadCount: 0,
+                isMuted: conv.isMuted,
+                isArchived: conv.isArchived,
+                isRCS: conv.isRCS,
+                isGroup: conv.isGroup,
+                avatarHexColor: conv.avatarHexColor,
+                defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+                participants: conv.participants,
+                simNumber: conv.simNumber
+            )
+            continuation.yield(.conversation(storedConversations[idx]))
+        }
+    }
+
+    func setTyping(conversationID: ConversationID, isTyping: Bool, simNumber: Int32?) async throws {}
+
+    func setConversationMuted(conversationID: ConversationID, isMuted: Bool) async throws {
+        guard let idx = storedConversations.firstIndex(where: { $0.id == conversationID }) else { return }
+        let conv = storedConversations[idx]
+        storedConversations[idx] = Conversation(
+            id: conv.id,
+            stableID: conv.stableID,
+            title: conv.title,
+            snippet: conv.snippet,
+            lastMessageAt: conv.lastMessageAt,
+            unreadCount: conv.unreadCount,
+            isMuted: isMuted,
+            isArchived: conv.isArchived,
+            isRCS: conv.isRCS,
+            isGroup: conv.isGroup,
+            avatarHexColor: conv.avatarHexColor,
+            defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+            participants: conv.participants,
+            simNumber: conv.simNumber
+        )
+        continuation.yield(.conversation(storedConversations[idx]))
+    }
+
+    func setConversationArchived(conversationID: ConversationID, archived: Bool) async throws {
+        guard let idx = storedConversations.firstIndex(where: { $0.id == conversationID }) else { return }
+        let conv = storedConversations[idx]
+        storedConversations[idx] = Conversation(
+            id: conv.id,
+            stableID: conv.stableID,
+            title: conv.title,
+            snippet: conv.snippet,
+            lastMessageAt: conv.lastMessageAt,
+            unreadCount: conv.unreadCount,
+            isMuted: conv.isMuted,
+            isArchived: archived,
+            isRCS: conv.isRCS,
+            isGroup: conv.isGroup,
+            avatarHexColor: conv.avatarHexColor,
+            defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+            participants: conv.participants,
+            simNumber: conv.simNumber
+        )
+        continuation.yield(.conversation(storedConversations[idx]))
+    }
+
+    func deleteConversation(conversationID: ConversationID) async throws {
+        storedConversations.removeAll { $0.id == conversationID }
+        storedMessages[conversationID] = nil
+    }
+
+    func listContacts() async throws -> [Contact] {
+        storedContacts
+    }
+
+    func getOrCreateConversation(
+        numbers: [String],
+        rcsGroupName: String?,
+        createRCSGroup: Bool
+    ) async throws -> Conversation {
+        let joined = numbers.joined(separator: ", ")
+        let title = (rcsGroupName?.isEmpty == false) ? rcsGroupName! : joined
+        let id = ConversationID(rawValue: "demo-\(UUID().uuidString.prefix(6))")
+        let created = Conversation(
+            id: id,
+            title: title,
+            snippet: "",
+            lastMessageAt: Date(),
+            unreadCount: 0,
+            isMuted: false,
+            isRCS: createRCSGroup || numbers.count > 1,
+            isGroup: createRCSGroup || numbers.count > 1
+        )
+        storedConversations.insert(created, at: 0)
+        storedMessages[id] = []
+        continuation.yield(.conversation(created))
+        return created
     }
 
     func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
@@ -78,37 +255,4 @@ actor FakeBackend: MessagesBackend {
         continuation.yield(.pairing(.idle))
         continuation.yield(.health(.disconnected))
     }
-
-    private static let demoConversations: [Conversation] = [
-        Conversation(
-            id: ConversationID(rawValue: "demo-1"),
-            title: "Alex Rivera",
-            snippet: "See you at 5pm for coffee?",
-            lastMessageAt: Date().addingTimeInterval(-120),
-            unreadCount: 1,
-            isMuted: false,
-            isRCS: true,
-            isGroup: false
-        ),
-        Conversation(
-            id: ConversationID(rawValue: "demo-2"),
-            title: "Bank Alert",
-            snippet: "Your verification code is 482910.",
-            lastMessageAt: Date().addingTimeInterval(-600),
-            unreadCount: 0,
-            isMuted: false,
-            isRCS: false,
-            isGroup: false
-        ),
-        Conversation(
-            id: ConversationID(rawValue: "demo-3"),
-            title: "Design Team",
-            snippet: "Uploaded the native macOS icons",
-            lastMessageAt: Date().addingTimeInterval(-3600),
-            unreadCount: 2,
-            isMuted: true,
-            isRCS: true,
-            isGroup: true
-        ),
-    ]
 }

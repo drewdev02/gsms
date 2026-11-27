@@ -60,6 +60,37 @@ private actor MockPairingBackend: MessagesBackend {
     func disconnect() async { disconnectCallCount += 1 }
     func reconnect() async throws {}
     func listConversations(count: Int) async throws -> [Conversation] { [] }
+    func listConversations(count: Int, folder: ConversationFolder) async throws -> [Conversation] { [] }
+    func fetchMessagesPage(
+        conversationID: ConversationID,
+        count: Int,
+        cursor: MessageCursor?
+    ) async throws -> MessagesPage {
+        MessagesPage(messages: [], nextCursor: nil)
+    }
+    func sendMessage(_ request: SendMessageRequest) async throws {}
+    func markRead(conversationID: ConversationID, messageID: MessageID) async throws {}
+    func setTyping(conversationID: ConversationID, isTyping: Bool, simNumber: Int32?) async throws {}
+    func setConversationMuted(conversationID: ConversationID, isMuted: Bool) async throws {}
+    func setConversationArchived(conversationID: ConversationID, archived: Bool) async throws {}
+    func deleteConversation(conversationID: ConversationID) async throws {}
+    func listContacts() async throws -> [Contact] { [] }
+    func getOrCreateConversation(
+        numbers: [String],
+        rcsGroupName: String?,
+        createRCSGroup: Bool
+    ) async throws -> Conversation {
+        Conversation(
+            id: ConversationID(rawValue: "stub"),
+            title: numbers.joined(separator: ", "),
+            snippet: "",
+            lastMessageAt: Date(),
+            unreadCount: 0,
+            isMuted: false,
+            isRCS: false,
+            isGroup: false
+        )
+    }
 
     func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
         startGaiaCallCount += 1

@@ -4,7 +4,7 @@ import GSMSDomain
 import LibGM
 import OSLog
 
-extension LibGMBackend: TimelineBackend, ConversationBackend, ContactsBackend {
+extension LibGMBackend {
     public func listConversations(count: Int, folder: ConversationFolder) async throws -> [Conversation] {
         let client = try await ensureClient()
         do {
