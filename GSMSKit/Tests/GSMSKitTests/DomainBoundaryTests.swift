@@ -11,7 +11,7 @@ struct DomainBoundaryTests {
             .appendingPathComponent("Sources/GSMSDomain")
         let files = try FileManager.default.contentsOfDirectory(at: domainDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
-        #expect(files.count >= 8)
+        #expect(files.count >= 10)
         for file in files {
             let source = try String(contentsOf: file, encoding: .utf8)
             let imports = source

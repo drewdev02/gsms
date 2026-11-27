@@ -17,4 +17,59 @@ public protocol ConnectionBackend: Sendable {
     func listConversations(count: Int) async throws -> [Conversation]
 }
 
+public struct SendMessageRequest: Hashable, Sendable {
+    public let conversationID: ConversationID
+    public let text: String
+    public let temporaryID: String
+    public let participantID: String
+    public let simNumber: Int32?
+    public let forceRCS: Bool
+    public let replyToMessageID: String?
+
+    public init(
+        conversationID: ConversationID,
+        text: String,
+        temporaryID: String,
+        participantID: String = "",
+        simNumber: Int32? = nil,
+        forceRCS: Bool = false,
+        replyToMessageID: String? = nil
+    ) {
+        self.conversationID = conversationID
+        self.text = text
+        self.temporaryID = temporaryID
+        self.participantID = participantID
+        self.simNumber = simNumber
+        self.forceRCS = forceRCS
+        self.replyToMessageID = replyToMessageID
+    }
+}
+
+public protocol TimelineBackend: Sendable {
+    func listConversations(count: Int, folder: ConversationFolder) async throws -> [Conversation]
+    func fetchMessagesPage(
+        conversationID: ConversationID,
+        count: Int,
+        cursor: MessageCursor?
+    ) async throws -> MessagesPage
+    func sendMessage(_ request: SendMessageRequest) async throws
+    func markRead(conversationID: ConversationID, messageID: MessageID) async throws
+    func setTyping(conversationID: ConversationID, isTyping: Bool, simNumber: Int32?) async throws
+}
+
+public protocol ConversationBackend: Sendable {
+    func setConversationMuted(conversationID: ConversationID, isMuted: Bool) async throws
+    func setConversationArchived(conversationID: ConversationID, archived: Bool) async throws
+    func deleteConversation(conversationID: ConversationID) async throws
+}
+
+public protocol ContactsBackend: Sendable {
+    func listContacts() async throws -> [Contact]
+    func getOrCreateConversation(
+        numbers: [String],
+        rcsGroupName: String?,
+        createRCSGroup: Bool
+    ) async throws -> Conversation
+}
+
 public typealias MessagesBackend = ConnectionBackend & PairingBackend
