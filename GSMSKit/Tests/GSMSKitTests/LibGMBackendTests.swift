@@ -1,4 +1,5 @@
 import Foundation
+import GMProto
 import LibGM
 import Testing
 @testable import GSMSData
@@ -22,5 +23,36 @@ struct LibGMBackendTests {
         #expect(LibGMBackend.mapPairingError(.pairingCancelled) == .cancelled)
         #expect(LibGMBackend.mapPairingError(.incorrectEmoji) == .incorrectEmoji)
         #expect(LibGMBackend.mapPairingError(.pairingTimeout) == .timedOut)
+    }
+
+    @Test func mapsFoldersSendOptionsAndSendMessageResponseFailures() throws {
+        #expect(LibGMBackend.protoFolder(for: .inbox) == .inbox)
+        #expect(LibGMBackend.protoFolder(for: .archived) == .archive)
+
+        let domainRequest = SendMessageRequest(
+            conversationID: ConversationID(rawValue: "conv-1"),
+            text: "Hey",
+            temporaryID: "tmp-1",
+            participantID: "me-1",
+            simNumber: 2,
+            forceRCS: true,
+            replyToMessageID: "msg-9"
+        )
+        let options = LibGMBackend.makeSendOptions(from: domainRequest)
+        #expect(options.temporaryID == "tmp-1")
+        #expect(options.participantID == "me-1")
+        #expect(options.simPayload?.simnumber == 2)
+        #expect(options.forceRCS)
+        #expect(options.replyToMessageID == "msg-9")
+
+        var okResp = Client_SendMessageResponse()
+        okResp.status = .success
+        try LibGMBackend.validateSendResponse(okResp)
+
+        var errResp = Client_SendMessageResponse()
+        errResp.status = .failure4
+        #expect(throws: Error.self) {
+            try LibGMBackend.validateSendResponse(errResp)
+        }
     }
 }

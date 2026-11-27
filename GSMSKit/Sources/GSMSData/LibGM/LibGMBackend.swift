@@ -3,10 +3,23 @@ import GSMSDomain
 import LibGM
 import OSLog
 
-private let libGMLog = Logger(
+let libGMLog = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "com.gsms.mac",
     category: "libgm"
 )
+
+public enum SendMessageError: Error, LocalizedError, Equatable, Sendable {
+    case rejected(statusCode: Int, isDefaultSMSIssue: Bool)
+
+    public var errorDescription: String? {
+        switch self {
+        case .rejected(_, true):
+            return "Google Messages is not set as the default SMS app on your phone."
+        case .rejected(let code, false):
+            return "Message rejected by phone (status \(code))."
+        }
+    }
+}
 
 public actor LibGMBackend: MessagesBackend {
     public nonisolated let events: AsyncStream<ChatEvent>
@@ -81,14 +94,7 @@ public actor LibGMBackend: MessagesBackend {
     }
 
     public func listConversations(count: Int) async throws -> [Conversation] {
-        let client = try await ensureClient()
-        do {
-            let conversations = try await client.listConversations(count: count)
-            return conversations.map(LibGMEventMapper.mapConversation)
-        } catch {
-            libGMLog.error("listConversations failed: \(Redaction.scrub(error.localizedDescription), privacy: .public)")
-            throw error
-        }
+        try await listConversations(count: count, folder: .inbox)
     }
 
     public func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
@@ -187,7 +193,7 @@ public actor LibGMBackend: MessagesBackend {
         continuation.yield(.health(.disconnected))
     }
 
-    private func ensureClient() async throws -> GMClient {
+    func ensureClient() async throws -> GMClient {
         if let client { return client }
         let savedAuth = try store.load()
         let created = await GMClient(authData: savedAuth, autoReconnectAfterPairing: true)

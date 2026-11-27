@@ -1,4 +1,5 @@
 import Foundation
+import GMProto
 import LibGM
 import Testing
 @testable import GSMSData
@@ -84,5 +85,104 @@ struct LibGMEventMapperTests {
         #expect(mappedMsg.body == "Code 482910")
         #expect(!mappedMsg.isOutgoing)
         #expect(mappedMsg.status == .delivered)
+    }
+
+    @Test func mapsRepliesTempIDTombstonesAndFailureDescriptions() {
+        var failedMsg = Conversations_Message()
+        failedMsg.messageID = "msg-2"
+        failedMsg.tmpID = "tmp-42"
+        failedMsg.conversationID = "conv-1"
+        failedMsg.participantID = "me-1"
+        failedMsg.replyMessage.messageID = "msg-0"
+        failedMsg.messageStatus.status = .outgoingFailedTooLarge
+        var info = Conversations_MessageInfo()
+        info.messageContent.content = "Huge text"
+        failedMsg.messageInfo = [info]
+
+        let mappedFailed = LibGMEventMapper.mapMessage(failedMsg)
+        #expect(mappedFailed.temporaryID == "tmp-42")
+        #expect(mappedFailed.replyToMessageID == "msg-0")
+        #expect(mappedFailed.status == .failed)
+        #expect(mappedFailed.failureReason == "Message is too large")
+        #expect(!mappedFailed.isTombstone)
+
+        var tombstone = Conversations_Message()
+        tombstone.messageID = "msg-3"
+        tombstone.conversationID = "conv-1"
+        tombstone.messageStatus.status = .tombstoneOneOnOneRcsCreated
+        let mappedTombstone = LibGMEventMapper.mapMessage(tombstone)
+        #expect(mappedTombstone.isTombstone)
+    }
+
+    @Test func mapsSettingsSIMCardsAndTypingEvents() {
+        var settings = Settings_Settings()
+        var sim1 = Settings_SIMCard()
+        sim1.simdata.simpayload.simnumber = 1
+        sim1.simdata.carrierName = "CarrierA"
+        sim1.simdata.formattedPhoneNumber = "+1 555-0101"
+        sim1.simdata.bool1 = true
+        sim1.simdata.colorHex = "#112233"
+        var sim2 = Settings_SIMCard()
+        sim2.simdata.simpayload.simnumber = 2
+        sim2.simdata.carrierName = "CarrierB"
+        sim2.simdata.internationalPhoneNumber = "+15550202"
+        settings.simcards = [sim1, sim2]
+
+        let mappedSIMs = LibGMEventMapper.mapSettings(settings)
+        #expect(mappedSIMs.count == 2)
+        #expect(mappedSIMs[0].simNumber == 1)
+        #expect(mappedSIMs[0].isDefault)
+        #expect(mappedSIMs[1].formattedNumber == "+15550202")
+        #expect(LibGMEventMapper.map(.settings(settings), deviceIndex: 0, sessionID: "s") == .simCards(mappedSIMs))
+
+        var typing = Events_TypingData()
+        typing.conversationID = "conv-1"
+        typing.user.number = "+15551234567"
+        typing.type = .startedTyping
+        #expect(
+            LibGMEventMapper.map(.typing(typing), deviceIndex: 0, sessionID: "s")
+                == .typing(TypingEvent(
+                    conversationID: ConversationID(rawValue: "conv-1"),
+                    participantNumber: "+15551234567",
+                    isTyping: true
+                ))
+        )
+    }
+
+    @Test func mapsContactsAndExtendedConversation() {
+        var sim2 = Settings_SIMCard()
+        sim2.simdata.simpayload.simnumber = 2
+        var conv = Conversations_Conversation()
+        conv.conversationID = "conv-9"
+        conv.name = "Team Chat"
+        conv.status = .archived
+        conv.someKindOfGroupID.nestedID.id = "grp-9"
+        conv.defaultOutgoingID = "me-1"
+        conv.avatarHexColor = "#FF00AA"
+        conv.simCard = sim2
+        var participant = Conversations_Participant()
+        participant.id.participantID = "p-1"
+        participant.id.number = "+1 (555) 333-4444"
+        participant.formattedNumber = "(555) 333-4444"
+        participant.fullName = "Sam Lee"
+        participant.isVisible = true
+        conv.participants = [participant]
+
+        let mappedConv = LibGMEventMapper.mapConversation(conv)
+        #expect(mappedConv.stableID == "rcs:grp-9")
+        #expect(mappedConv.isArchived)
+        #expect(mappedConv.defaultOutgoingParticipantID == "me-1")
+        #expect(mappedConv.simNumber == 2)
+        #expect(mappedConv.participants.first?.normalizedNumber == "+15553334444")
+
+        var protoContact = Conversations_Contact()
+        protoContact.contactID = "c-1"
+        protoContact.participantID = "p-1"
+        protoContact.name = "Sam Lee"
+        protoContact.number.number = "+15553334444"
+        protoContact.number.formattedNumber = "(555) 333-4444"
+        let mappedContact = LibGMEventMapper.mapContact(protoContact)
+        #expect(mappedContact.name == "Sam Lee")
+        #expect(mappedContact.formattedNumber == "(555) 333-4444")
     }
 }
