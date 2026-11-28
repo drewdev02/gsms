@@ -57,4 +57,33 @@ struct ConversationsModelTests {
         model.selectedFolder = .archived
         #expect(model.filtered.map(\.id) == [archived.id])
     }
+
+    @Test func avatarInitialsExtractLettersAndPhoneFallback() {
+        #expect(AvatarInitials.initials(for: "Alex Rivera") == "AR")
+        #expect(AvatarInitials.initials(for: "Maya") == "M")
+        #expect(AvatarInitials.initials(for: "+1 (555) 123-4567") == "#")
+        #expect(AvatarInitials.color(fromHex: "#2563EB") != nil)
+        #expect(AvatarInitials.color(fromHex: "invalid") == nil)
+    }
+
+    @Test @MainActor func storeRowActionsTogglePinUnreadMuteAndArchive() async throws {
+        let backend = FakeBackend(initiallyPaired: true)
+        let store = ChatStore(backend: backend)
+        let demo1 = ConversationID(rawValue: "demo-1")
+
+        await store.start()
+        try await Task.sleep(for: .milliseconds(25))
+
+        store.togglePin(for: demo1)
+        #expect(store.conversationsModel.isPinned(demo1))
+
+        await store.toggleMute(for: demo1)
+        #expect(store.conversationsModel.all.first { $0.id == demo1 }?.isMuted == true)
+
+        await store.toggleLocalUnread(for: demo1)
+        #expect(store.conversationsModel.all.first { $0.id == demo1 }?.unreadCount == 0)
+
+        await store.toggleArchive(for: demo1)
+        #expect(store.conversationsModel.all.first { $0.id == demo1 }?.isArchived == true)
+    }
 }

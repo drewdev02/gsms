@@ -145,6 +145,7 @@ extension ChatStore {
         scheduleSnapshotSave()
         do {
             try await backend.setConversationMuted(conversationID: conversationID, isMuted: next)
+            conversationsModel.updateMute(next, for: conversationID)
         } catch {
             conversationsModel.updateMute(!next, for: conversationID)
             connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
@@ -161,6 +162,7 @@ extension ChatStore {
         scheduleSnapshotSave()
         do {
             try await backend.setConversationArchived(conversationID: conversationID, archived: next)
+            conversationsModel.updateArchived(next, for: conversationID)
         } catch {
             conversationsModel.updateArchived(!next, for: conversationID)
             connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
