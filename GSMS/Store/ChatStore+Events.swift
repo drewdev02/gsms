@@ -80,21 +80,21 @@ extension ChatStore {
         if !message.isOutgoing {
             timelineModel.clearTypingIfExpired(for: message.conversationID)
         }
-        if shouldNotify(for: message, isOld: isOld) {
+        let conv = conversationsModel.all.first { $0.id == message.conversationID }
+        let isFrontmost = isWindowVisible && selectedConversationID == message.conversationID
+        let candidate = NotificationCandidate(
+            message: message,
+            conversationTitle: conv?.title ?? message.senderName,
+            isOld: isOld,
+            isMuted: (conv?.isMuted ?? false) || (conv?.isArchived ?? false),
+            isConversationActiveAndFrontmost: isFrontmost
+        )
+        if SystemNotifier.shouldDeliver(candidate) {
             onIncomingNotification?(message)
+            if let notifier {
+                Task { await notifier.notifyIfEligible(candidate) }
+            }
         }
         scheduleSnapshotSave()
-    }
-
-    private func shouldNotify(for message: Message, isOld: Bool) -> Bool {
-        guard !isOld, !message.isOutgoing, !message.isTombstone else { return false }
-        let conv = conversationsModel.all.first { $0.id == message.conversationID }
-        if conv?.isMuted == true || conv?.isArchived == true {
-            return false
-        }
-        if isWindowVisible && selectedConversationID == message.conversationID {
-            return false
-        }
-        return true
     }
 }

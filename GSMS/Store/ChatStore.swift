@@ -39,6 +39,7 @@ final class ChatStore {
     @ObservationIgnored private let sessionRenewer: (any SessionRenewing)?
     @ObservationIgnored let snapshotStore: LaunchSnapshotStore?
     @ObservationIgnored let contactsResolver: (any ContactsResolving)?
+    @ObservationIgnored var notifier: (any NotificationDelivering)?
     @ObservationIgnored var onIncomingNotification: (@MainActor (Message) -> Void)?
 
     private(set) var signInFlow: SignInFlow!
@@ -54,12 +55,14 @@ final class ChatStore {
         sessionRenewer: (any SessionRenewing)? = nil,
         snapshotStore: LaunchSnapshotStore? = nil,
         contactsResolver: (any ContactsResolving)? = nil,
+        notifier: (any NotificationDelivering)? = nil,
         onIncomingNotification: (@MainActor (Message) -> Void)? = nil
     ) {
         self.backend = backend
         self.sessionRenewer = sessionRenewer ?? (browser as? any SessionRenewing)
         self.snapshotStore = snapshotStore
         self.contactsResolver = contactsResolver
+        self.notifier = notifier
         self.onIncomingNotification = onIncomingNotification
         self.signInFlow = SignInFlow(browser: browser, backend: backend) { [weak self] phoneID in
             guard let self else { return }
@@ -94,6 +97,7 @@ final class ChatStore {
         defer { isSyncing = false }
         do {
             try await backend.connect()
+            await notifier?.requestAuthorizationIfNeeded()
             let inbox = try await backend.listConversations(count: 50, folder: .inbox)
             conversationsModel.merge(inbox)
             let archived = (try? await backend.listConversations(count: 25, folder: .archived)) ?? []

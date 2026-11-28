@@ -216,6 +216,7 @@ extension ChatStore {
     func markConversationReadIfNeeded(_ conversationID: ConversationID) async {
         conversationsModel.clearUnread(for: conversationID)
         scheduleSnapshotSave()
+        await notifier?.clearDelivered(for: conversationID)
         guard let latestID = timelineModel.messages(for: conversationID).last?.id else { return }
         try? await backend.markRead(conversationID: conversationID, messageID: latestID)
     }
