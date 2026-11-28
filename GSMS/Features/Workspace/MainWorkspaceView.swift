@@ -66,13 +66,11 @@ struct MainWorkspaceView: View {
     @ViewBuilder
     private var detailContent: some View {
         if let conversation = store.selectedConversation {
-            VStack(spacing: 12) {
-                Text(conversation.title)
-                    .font(.title2.weight(.semibold))
-                Text("\(store.timelineModel.messages(for: conversation.id).count) message(s) loaded")
-                    .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                TimelineView(store: store, conversation: conversation)
+                Divider()
+                ComposerView(store: store, conversation: conversation)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView(
                 "Select a Conversation",

@@ -4,6 +4,9 @@ import GSMSDomain
 
 extension ChatStore {
     func selectConversation(_ id: ConversationID?) async {
+        if let previousID = selectedConversationID, previousID != id, lastTypingSentAt != .distantPast {
+            notifyTypingIfNeeded(for: previousID, isTyping: false)
+        }
         updateSelectedConversationID(id)
         scheduleSnapshotSave()
         guard let id else { return }
@@ -61,6 +64,7 @@ extension ChatStore {
         let simNumber = draft.selectedSIMNumber ?? conv?.simNumber ?? defaultSIM
 
         draftsModel.clearSentDraft(for: conversationID)
+        notifyTypingIfNeeded(for: conversationID, isTyping: false)
         timelineModel.beginOptimisticSend(
             conversationID: conversationID,
             text: body,
@@ -110,10 +114,13 @@ extension ChatStore {
     }
 
     func notifyTypingIfNeeded(for conversationID: ConversationID, isTyping: Bool) {
-        if isTyping && Date().timeIntervalSince(lastTypingSentAt) < 3 {
-            return
+        if isTyping {
+            guard Date().timeIntervalSince(lastTypingSentAt) >= 4 else { return }
+            lastTypingSentAt = Date()
+        } else {
+            guard lastTypingSentAt != .distantPast else { return }
+            lastTypingSentAt = .distantPast
         }
-        lastTypingSentAt = isTyping ? Date() : .distantPast
         let conv = conversationsModel.all.first { $0.id == conversationID }
         let sim = draftsModel.draft(for: conversationID).selectedSIMNumber ?? conv?.simNumber
         Task {
