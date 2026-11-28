@@ -12,7 +12,8 @@ struct SidebarView: View {
                 ConversationRowView(
                     conversation: conversation,
                     isPinned: model.isPinned(conversation.id),
-                    isUnread: model.isEffectiveUnread(conversation)
+                    isUnread: model.isEffectiveUnread(conversation),
+                    density: store.preferences.messageDensity
                 )
                 .tag(conversation.id)
                 .contextMenu {

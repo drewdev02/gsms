@@ -5,6 +5,7 @@ struct ConversationRowView: View {
     let conversation: Conversation
     let isPinned: Bool
     let isUnread: Bool
+    var density: MessageDensity = .comfortable
 
     var body: some View {
         HStack(spacing: 10) {
@@ -13,11 +14,11 @@ struct ConversationRowView: View {
                 title: conversation.title,
                 hexColor: conversation.avatarHexColor,
                 isGroup: conversation.isGroup,
-                size: 36
+                size: density == .compact ? 30 : 36
             )
             detailsColumn
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, density == .compact ? 1 : 4)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilitySummary)
     }

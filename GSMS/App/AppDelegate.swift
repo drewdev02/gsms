@@ -74,7 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard !isExplicitQuit, !isTestHost, sender === mainWindow else {
+        guard !isExplicitQuit, !isTestHost, sender === mainWindow,
+              store?.preferences.hideWindowOnClose ?? true else {
+            store?.windowVisibilityChanged(false)
             return true
         }
         sender.orderOut(nil)

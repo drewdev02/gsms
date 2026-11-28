@@ -80,6 +80,7 @@ struct GSMSApp: App {
                 }
             }
             .frame(minWidth: 780, minHeight: 540)
+            .preferredColorScheme(store.preferences.appearanceMode.colorScheme)
             .background {
                 if !isTestHost {
                     WindowAccessor { window in
@@ -104,86 +105,123 @@ struct GSMSApp: App {
             }
         }
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("New Conversation") {
-                    appDelegate.showMainWindow()
-                    store.isPresentingNewConversation = true
-                }
-                .keyboardShortcut("n", modifiers: .command)
-                .disabled(!isPaired)
-            }
-
-            CommandMenu("Conversations") {
-                Button("Reload Conversations") {
-                    Task { await store.refreshConversations() }
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(!isPaired || store.isSyncing)
-
-                Button("Mark Selected as Read") {
-                    guard let id = store.selectedConversationID else { return }
-                    Task { await store.markConversationReadIfNeeded(id) }
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!isPaired || store.selectedConversationID == nil)
-
-                Button("Mark All as Read") {
-                    Task { await store.markAllConversationsRead() }
-                }
-                .disabled(!isPaired || store.conversationsModel.totalUnreadCount == 0)
-
-                Divider()
-
-                Button(archiveMenuTitle) {
-                    guard let id = store.selectedConversationID else { return }
-                    Task { await store.toggleArchive(for: id) }
-                }
-                .keyboardShortcut("e", modifiers: .command)
-                .disabled(!isPaired || store.selectedConversationID == nil)
-
-                Divider()
-
-                ForEach(1...9, id: \.self) { slot in
-                    Button("Select Conversation \(slot)") {
-                        let filtered = store.conversationsModel.filtered
-                        guard filtered.indices.contains(slot - 1) else { return }
-                        let targetID = filtered[slot - 1].id
-                        Task { await store.selectConversation(targetID) }
-                    }
-                    .keyboardShortcut(KeyEquivalent(Character("\(slot)")), modifiers: .command)
-                    .disabled(!isPaired || store.conversationsModel.filtered.count < slot)
-                }
-            }
-
-            CommandMenu("Navigate") {
-                Button("Quick Switcher") {
-                    appDelegate.showMainWindow()
-                    store.isPresentingQuickSwitcher.toggle()
-                }
-                .keyboardShortcut("k", modifiers: .command)
-                .disabled(!isPaired)
-
-                Divider()
-
-                Button("Find in Conversation") {
-                    store.isPresentingTimelineSearch = true
-                }
-                .keyboardShortcut("f", modifiers: .command)
-                .disabled(!isPaired || store.selectedConversationID == nil)
-
-                Button("Find Next Match") {
-                    store.timelineSearchNextTrigger += 1
-                }
-                .keyboardShortcut("g", modifiers: .command)
-                .disabled(!isPaired || !store.isPresentingTimelineSearch)
-
-                Button("Find Previous Match") {
-                    store.timelineSearchPreviousTrigger += 1
-                }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
-                .disabled(!isPaired || !store.isPresentingTimelineSearch)
-            }
+            appCommands
         }
+
+        Settings {
+            SettingsView(store: store)
+                .preferredColorScheme(store.preferences.appearanceMode.colorScheme)
+        }
+    }
+
+    @CommandsBuilder
+    private var appCommands: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Conversation") {
+                appDelegate.showMainWindow()
+                store.isPresentingNewConversation = true
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(!isPaired)
+        }
+
+        CommandMenu("Conversations") {
+            conversationMenuItems
+        }
+
+        CommandMenu("View") {
+            Button("Increase Text Size") {
+                store.preferences.fontScale = AppPreferences.clampFontScale(store.preferences.fontScale + 0.05)
+            }
+            .keyboardShortcut("=", modifiers: .command)
+
+            Button("Decrease Text Size") {
+                store.preferences.fontScale = AppPreferences.clampFontScale(store.preferences.fontScale - 0.05)
+            }
+            .keyboardShortcut("-", modifiers: .command)
+
+            Button("Actual Size") {
+                store.preferences.fontScale = 1.0
+            }
+            .keyboardShortcut("0", modifiers: .command)
+        }
+
+        CommandMenu("Navigate") {
+            navigateMenuItems
+        }
+    }
+
+    @ViewBuilder
+    private var conversationMenuItems: some View {
+        Button("Reload Conversations") {
+            Task { await store.refreshConversations() }
+        }
+        .keyboardShortcut("r", modifiers: .command)
+        .disabled(!isPaired || store.isSyncing)
+
+        Button("Mark Selected as Read") {
+            guard let id = store.selectedConversationID else { return }
+            Task { await store.markConversationReadIfNeeded(id) }
+        }
+        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .disabled(!isPaired || store.selectedConversationID == nil)
+
+        Button("Mark All as Read") {
+            Task { await store.markAllConversationsRead() }
+        }
+        .disabled(!isPaired || store.conversationsModel.totalUnreadCount == 0)
+
+        Divider()
+
+        Button(archiveMenuTitle) {
+            guard let id = store.selectedConversationID else { return }
+            Task { await store.toggleArchive(for: id) }
+        }
+        .keyboardShortcut("e", modifiers: .command)
+        .disabled(!isPaired || store.selectedConversationID == nil)
+
+        Divider()
+
+        ForEach(1...9, id: \.self) { slot in
+            Button("Select Conversation \(slot)") {
+                let filtered = store.conversationsModel.filtered
+                guard filtered.indices.contains(slot - 1) else { return }
+                let targetID = filtered[slot - 1].id
+                Task { await store.selectConversation(targetID) }
+            }
+            .keyboardShortcut(KeyEquivalent(Character("\(slot)")), modifiers: .command)
+            .disabled(!isPaired || store.conversationsModel.filtered.count < slot)
+        }
+    }
+
+    @ViewBuilder
+    private var navigateMenuItems: some View {
+        Button("Quick Switcher") {
+            appDelegate.showMainWindow()
+            store.isPresentingQuickSwitcher.toggle()
+        }
+        .keyboardShortcut("k", modifiers: .command)
+        .disabled(!isPaired)
+
+        Divider()
+
+        Button("Find in Conversation") {
+            store.isPresentingTimelineSearch = true
+        }
+        .keyboardShortcut("f", modifiers: .command)
+        .disabled(!isPaired || store.selectedConversationID == nil)
+
+        Button("Find Next Match") {
+            store.timelineSearchNextTrigger += 1
+        }
+        .keyboardShortcut("g", modifiers: .command)
+        .disabled(!isPaired || !store.isPresentingTimelineSearch)
+
+        Button("Find Previous Match") {
+            store.timelineSearchPreviousTrigger += 1
+        }
+        .keyboardShortcut("g", modifiers: [.command, .shift])
+        .disabled(!isPaired || !store.isPresentingTimelineSearch)
     }
 
     private var isPaired: Bool {

@@ -55,7 +55,7 @@ struct MessageBubbleView: View {
                 Spacer(minLength: 80)
             }
         }
-        .padding(.top, item.isFirstInCluster ? 10 : 3)
+        .padding(.top, topClusterPadding)
         .onHover { isHovering = $0 }
         .sheet(isPresented: $showForwardSheet) {
             ForwardMessageSheet(store: store, message: message)
@@ -125,7 +125,7 @@ struct MessageBubbleView: View {
 
                 if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(message.body)
-                        .font(.body)
+                        .font(.system(size: 13 * store.preferences.fontScale))
                         .foregroundStyle(message.isOutgoing ? .white : .primary)
                         .multilineTextAlignment(.leading)
                         .textSelection(.enabled)
@@ -138,8 +138,8 @@ struct MessageBubbleView: View {
                     LinkPreviewCardView(url: previewURL, isOutgoing: message.isOutgoing)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, isCompact ? 10 : 12)
+            .padding(.vertical, isCompact ? 5 : 8)
             .background(bubbleShape.fill(bubbleBackgroundColor))
             .overlay(
                 bubbleShape.strokeBorder(borderColor, lineWidth: borderWidth)
@@ -313,6 +313,17 @@ private extension MessageBubbleView {
 
     var borderWidth: CGFloat {
         (message.status == .failed || !message.isOutgoing) ? 0.75 : 0
+    }
+
+    var isCompact: Bool {
+        store.preferences.messageDensity == .compact
+    }
+
+    var topClusterPadding: CGFloat {
+        if item.isFirstInCluster {
+            return isCompact ? 6 : 10
+        }
+        return isCompact ? 2 : 3
     }
 
     var myParticipantID: String {
