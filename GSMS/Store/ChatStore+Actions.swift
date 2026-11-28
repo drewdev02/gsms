@@ -10,12 +10,15 @@ extension ChatStore {
         updateSelectedConversationID(id)
         scheduleSnapshotSave()
         guard let id else { return }
-        await loadInitialMessagesIfNeeded(for: id)
-        await markConversationReadIfNeeded(id)
+        let loaded = await loadInitialMessagesIfNeeded(for: id)
+        if loaded {
+            await markConversationReadIfNeeded(id)
+        }
     }
 
-    func loadInitialMessagesIfNeeded(for conversationID: ConversationID) async {
-        guard !timelineModel.isLoading(for: conversationID) else { return }
+    @discardableResult
+    func loadInitialMessagesIfNeeded(for conversationID: ConversationID) async -> Bool {
+        guard !timelineModel.isLoading(for: conversationID) else { return false }
         timelineModel.setLoading(true, for: conversationID)
         defer { timelineModel.setLoading(false, for: conversationID) }
         do {
@@ -26,8 +29,10 @@ extension ChatStore {
             )
             timelineModel.replaceFirstPage(page, for: conversationID)
             scheduleSnapshotSave()
+            return true
         } catch {
             connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+            return false
         }
     }
 
@@ -222,12 +227,29 @@ extension ChatStore {
         }
     }
 
-    func markConversationReadIfNeeded(_ conversationID: ConversationID) async {
+    func appFocusChanged(_ isActiveAndKey: Bool) {
+        updateFrontmostKey(isActiveAndKey)
+        guard isActiveAndKey, isWindowVisible, let id = selectedConversationID else { return }
+        if let conv = conversationsModel.all.first(where: { $0.id == id }),
+           conversationsModel.isEffectiveUnread(conv) {
+            Task { await self.markConversationReadIfNeeded(id) }
+        }
+    }
+
+    func markConversationReadIfNeeded(
+        _ conversationID: ConversationID,
+        explicitMessageID: MessageID? = nil
+    ) async {
         conversationsModel.clearUnread(for: conversationID)
         scheduleSnapshotSave()
         await notifier?.clearDelivered(for: conversationID)
-        guard let latestID = timelineModel.messages(for: conversationID).last?.id else { return }
-        try? await backend.markRead(conversationID: conversationID, messageID: latestID)
+
+        let latestTimelineID = timelineModel.messages(for: conversationID).last { msg in
+            msg.status != .sending && msg.status != .failed && msg.temporaryID != msg.id.rawValue
+        }?.id
+        let fallbackLatestID = conversationsModel.all.first { $0.id == conversationID }?.latestMessageID
+        guard let targetID = explicitMessageID ?? latestTimelineID ?? fallbackLatestID else { return }
+        try? await backend.markRead(conversationID: conversationID, messageID: targetID)
     }
 
     func markAllConversationsRead() async {

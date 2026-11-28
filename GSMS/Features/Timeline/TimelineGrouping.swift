@@ -113,4 +113,14 @@ enum TimelineGrouping {
         }
         return earlier.senderName == later.senderName
     }
+
+    static func typerDisplayLabel(for rawIdentifier: String, in conversation: Conversation) -> String {
+        let matched = conversation.participants.first { participant in
+            if participant.id.rawValue == rawIdentifier || participant.formattedNumber == rawIdentifier {
+                return true
+            }
+            return PhoneNormalization.hasEquivalentDigits(participant.normalizedNumber, rawIdentifier)
+        }
+        return matched?.name ?? rawIdentifier
+    }
 }

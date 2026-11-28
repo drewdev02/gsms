@@ -85,4 +85,115 @@ struct TimelineModelTests {
         #expect(drafts.draft(for: c1).replyToMessageID == nil)
         #expect(drafts.draft(for: c1).selectedSIMNumber == 2)
     }
+
+    @Test @MainActor func deduplicatesWhenServerEchoMeetsPageFetchWithoutTempID() {
+        let model = TimelineModel()
+        let convID = ConversationID(rawValue: "c-dup")
+
+        _ = model.beginOptimisticSend(
+            conversationID: convID,
+            text: "Hello",
+            temporaryID: "t-dup",
+            participantID: "me",
+            replyToMessageID: nil,
+            sentAt: Date(timeIntervalSince1970: 100)
+        )
+        let echo = Message(
+            id: MessageID(rawValue: "srv-dup"),
+            temporaryID: "t-dup",
+            conversationID: convID,
+            senderName: "Me",
+            participantID: "me",
+            isOutgoing: true,
+            body: "Hello",
+            sentAt: Date(timeIntervalSince1970: 100),
+            status: .sent
+        )
+        model.reconcileIncomingMessage(echo)
+
+        let duplicateWithoutTempID = Message(
+            id: MessageID(rawValue: "srv-dup"),
+            temporaryID: nil,
+            conversationID: convID,
+            senderName: "Me",
+            participantID: "me",
+            isOutgoing: true,
+            body: "Hello",
+            sentAt: Date(timeIntervalSince1970: 101),
+            status: .delivered
+        )
+        model.reconcileIncomingMessage(duplicateWithoutTempID)
+
+        let rendered = model.messages(for: convID)
+        #expect(rendered.count == 1)
+        #expect(rendered.first?.id == MessageID(rawValue: "srv-dup"))
+        #expect(rendered.first?.status == .delivered)
+    }
+
+    @Test @MainActor func clearTypingCancelsPriorTimerBeforeReTyping() async throws {
+        let model = TimelineModel()
+        let convID = ConversationID(rawValue: "c-typing")
+
+        model.recordTyping(
+            TypingEvent(conversationID: convID, participantNumber: "+15551234567", isTyping: true),
+            ttl: .milliseconds(40)
+        )
+        model.clearTypingIfExpired(for: convID)
+        model.recordTyping(
+            TypingEvent(conversationID: convID, participantNumber: "+15551234567", isTyping: true),
+            ttl: .milliseconds(300)
+        )
+
+        try await Task.sleep(for: .milliseconds(70))
+        #expect(model.typingParticipant(for: convID) == "+15551234567")
+    }
+
+    @Test @MainActor func hydrateMarksInterruptedSendingFailedAndReplacePreservesOlderPages() {
+        let model = TimelineModel()
+        let convID = ConversationID(rawValue: "c-hist")
+        let interrupted = Message(
+            id: MessageID(rawValue: "tmp-old"),
+            temporaryID: "tmp-old",
+            conversationID: convID,
+            senderName: "Me",
+            isOutgoing: true,
+            body: "In flight",
+            sentAt: Date(timeIntervalSince1970: 50),
+            status: .sending
+        )
+        model.hydrate([convID: [interrupted]])
+        let hydrated = model.messages(for: convID)
+        #expect(hydrated.first?.status == .failed)
+        #expect(hydrated.first?.failureReason != nil)
+
+        let older = Message(
+            id: MessageID(rawValue: "m-old"),
+            conversationID: convID,
+            senderName: "Alex",
+            isOutgoing: false,
+            body: "Old page",
+            sentAt: Date(timeIntervalSince1970: 10),
+            status: .delivered
+        )
+        let newer = Message(
+            id: MessageID(rawValue: "m-new"),
+            conversationID: convID,
+            senderName: "Alex",
+            isOutgoing: false,
+            body: "Page 1",
+            sentAt: Date(timeIntervalSince1970: 200),
+            status: .delivered
+        )
+        model.prependPage(
+            MessagesPage(
+                messages: [older],
+                nextCursor: MessageCursor(lastItemID: "m-old", lastItemTimestamp: 10)
+            ),
+            for: convID
+        )
+        model.replaceFirstPage(MessagesPage(messages: [newer], nextCursor: nil), for: convID)
+        let combined = model.messages(for: convID)
+        #expect(combined.contains { $0.id == older.id })
+        #expect(combined.contains { $0.id == newer.id })
+    }
 }

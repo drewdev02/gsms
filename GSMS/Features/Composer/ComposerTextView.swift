@@ -69,9 +69,14 @@ struct ComposerTextView: NSViewRepresentable {
         let switchedConversation = context.coordinator.lastConversationID != conversationID
         if switchedConversation {
             context.coordinator.lastConversationID = conversationID
+            if textView.hasMarkedText() {
+                textView.unmarkText()
+                textView.inputContext?.discardMarkedText()
+            }
+            textView.undoManager?.removeAllActions()
         }
 
-        if textView.string != text && !textView.hasMarkedText() {
+        if switchedConversation || (textView.string != text && !textView.hasMarkedText()) {
             context.coordinator.isApplyingExternalText = true
             textView.string = text
             if switchedConversation {

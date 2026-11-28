@@ -13,6 +13,9 @@ struct ConnectionModelTests {
         #expect(model.backoffDelay(forAttempt: 10) == .seconds(30))
 
         model.updateHealth(.phoneUnreachable)
+        #expect(!model.shouldAutoReconnect)
+
+        model.updateHealth(.disconnected)
         #expect(model.shouldAutoReconnect)
 
         model.updateHealth(.sessionExpired)

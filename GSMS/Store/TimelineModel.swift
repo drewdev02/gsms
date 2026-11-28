@@ -12,6 +12,7 @@ final class TimelineModel {
     private(set) var typingParticipantByConversation: [ConversationID: String] = [:]
 
     @ObservationIgnored private var typingExpiryTasks: [ConversationID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var typingGenerationByConversation: [ConversationID: UUID] = [:]
 
     func messages(for conversationID: ConversationID) -> [Message] {
         messagesByConversation[conversationID] ?? []
@@ -43,25 +44,44 @@ final class TimelineModel {
 
     func hydrate(_ snapshotMessages: [ConversationID: [Message]]) {
         for (id, items) in snapshotMessages {
-            messagesByConversation[id] = items.filter { !$0.isTombstone }.sorted { $0.sentAt < $1.sentAt }
+            let cleaned = items.filter { !$0.isTombstone }.map { message -> Message in
+                guard message.status == .sending else { return message }
+                return Message(
+                    id: message.id,
+                    temporaryID: message.temporaryID,
+                    conversationID: message.conversationID,
+                    senderName: message.senderName,
+                    participantID: message.participantID,
+                    isOutgoing: message.isOutgoing,
+                    body: message.body,
+                    sentAt: message.sentAt,
+                    status: .failed,
+                    replyToMessageID: message.replyToMessageID,
+                    isTombstone: message.isTombstone,
+                    failureReason: message.failureReason ?? "Send interrupted before completion"
+                )
+            }
+            messagesByConversation[id] = deduplicateAndSort(cleaned)
         }
     }
 
     func replaceFirstPage(_ page: MessagesPage, for conversationID: ConversationID) {
-        let existing = messagesByConversation[conversationID] ?? []
-        let pending = existing.filter { $0.status == .sending || $0.status == .failed }
-        var combined = page.messages.filter { !$0.isTombstone }
-        for item in pending {
-            let alreadyReturned = combined.contains {
-                $0.temporaryID != nil && $0.temporaryID == item.temporaryID
+        let existing = (messagesByConversation[conversationID] ?? []).filter { !$0.isTombstone }
+        let incoming = page.messages.filter { !$0.isTombstone }
+        let earliestPageDate = incoming.map(\.sentAt).min()
+        let preserved = existing.filter { item in
+            if item.status == .sending || item.status == .failed {
+                return true
             }
-            if !alreadyReturned {
-                combined.append(item)
-            }
+            guard let earliestPageDate else { return true }
+            return item.sentAt < earliestPageDate
         }
-        messagesByConversation[conversationID] = deduplicateAndSort(combined)
-        cursors[conversationID] = page.nextCursor
-        hasMoreHistory[conversationID] = page.nextCursor != nil
+        let hadLoadedOlderHistory = cursors[conversationID] != nil || hasMoreHistory[conversationID] == true
+        messagesByConversation[conversationID] = deduplicateAndSort(preserved + incoming)
+        if !hadLoadedOlderHistory {
+            cursors[conversationID] = page.nextCursor
+            hasMoreHistory[conversationID] = page.nextCursor != nil
+        }
     }
 
     func prependPage(_ page: MessagesPage, for conversationID: ConversationID) {
@@ -104,8 +124,15 @@ final class TimelineModel {
     }
 
     func reconcileIncomingMessage(_ message: Message) {
-        guard !message.isTombstone else { return }
         var list = messagesByConversation[message.conversationID] ?? []
+        if message.isTombstone {
+            list.removeAll {
+                $0.id == message.id
+                    || (message.temporaryID != nil && $0.temporaryID == message.temporaryID)
+            }
+            messagesByConversation[message.conversationID] = list
+            return
+        }
         if let tempID = message.temporaryID,
            let matchIndex = list.firstIndex(where: {
                $0.id.rawValue == tempID || ($0.temporaryID != nil && $0.temporaryID == tempID)
@@ -149,26 +176,37 @@ final class TimelineModel {
         typingExpiryTasks[event.conversationID] = nil
 
         guard event.isTyping else {
+            typingGenerationByConversation.removeValue(forKey: event.conversationID)
             typingParticipantByConversation.removeValue(forKey: event.conversationID)
             return
         }
 
+        let token = UUID()
+        typingGenerationByConversation[event.conversationID] = token
         typingParticipantByConversation[event.conversationID] = event.participantNumber
         typingExpiryTasks[event.conversationID] = Task { [weak self] in
             try? await Task.sleep(for: ttl)
             guard !Task.isCancelled else { return }
-            self?.clearTypingIfExpired(for: event.conversationID)
+            self?.clearTypingIfExpired(for: event.conversationID, matching: token)
         }
     }
 
     func clearTypingIfExpired(for conversationID: ConversationID) {
+        typingExpiryTasks[conversationID]?.cancel()
         typingExpiryTasks[conversationID] = nil
+        typingGenerationByConversation.removeValue(forKey: conversationID)
         typingParticipantByConversation.removeValue(forKey: conversationID)
+    }
+
+    private func clearTypingIfExpired(for conversationID: ConversationID, matching token: UUID) {
+        guard typingGenerationByConversation[conversationID] == token else { return }
+        clearTypingIfExpired(for: conversationID)
     }
 
     func removeConversation(_ id: ConversationID) {
         typingExpiryTasks[id]?.cancel()
         typingExpiryTasks.removeValue(forKey: id)
+        typingGenerationByConversation.removeValue(forKey: id)
         typingParticipantByConversation.removeValue(forKey: id)
         messagesByConversation.removeValue(forKey: id)
         cursors.removeValue(forKey: id)
@@ -178,6 +216,7 @@ final class TimelineModel {
     func reset() {
         for task in typingExpiryTasks.values { task.cancel() }
         typingExpiryTasks.removeAll()
+        typingGenerationByConversation.removeAll()
         typingParticipantByConversation.removeAll()
         messagesByConversation.removeAll()
         cursors.removeAll()
@@ -186,30 +225,25 @@ final class TimelineModel {
     }
 
     private func deduplicateAndSort(_ items: [Message]) -> [Message] {
-        var result: [Message] = []
-        var seenIDs = Set<MessageID>()
-        var seenTemps = Set<String>()
+        var byID: [MessageID: Message] = [:]
+        var idByTemp: [String: MessageID] = [:]
 
         for msg in items {
             if let temp = msg.temporaryID, !temp.isEmpty {
-                if seenTemps.contains(temp) {
-                    if let idx = result.firstIndex(where: { $0.temporaryID == temp || $0.id.rawValue == temp }) {
-                        result[idx] = msg
-                    }
-                    continue
+                if let priorID = idByTemp[temp], priorID != msg.id {
+                    byID.removeValue(forKey: priorID)
                 }
-                seenTemps.insert(temp)
-            }
-            if seenIDs.contains(msg.id) {
-                if let idx = result.firstIndex(where: { $0.id == msg.id }) {
-                    result[idx] = msg
+                let tempKeyID = MessageID(rawValue: temp)
+                if tempKeyID != msg.id,
+                   let placeholder = byID[tempKeyID],
+                   placeholder.status == .sending || placeholder.temporaryID == temp {
+                    byID.removeValue(forKey: tempKeyID)
                 }
-                continue
+                idByTemp[temp] = msg.id
             }
-            seenIDs.insert(msg.id)
-            result.append(msg)
+            byID[msg.id] = msg
         }
 
-        return result.sorted { $0.sentAt < $1.sentAt }
+        return byID.values.sorted { $0.sentAt < $1.sentAt }
     }
 }

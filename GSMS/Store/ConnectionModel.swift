@@ -15,9 +15,9 @@ final class ConnectionModel {
 
     var shouldAutoReconnect: Bool {
         switch health {
-        case .disconnected, .phoneUnreachable:
+        case .disconnected:
             return true
-        case .connecting, .connected, .reconnecting, .sessionExpired:
+        case .connecting, .connected, .reconnecting, .phoneUnreachable, .sessionExpired:
             return false
         }
     }

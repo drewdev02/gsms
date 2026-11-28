@@ -51,6 +51,7 @@ extension FakeBackend {
             isGroup: false,
             avatarHexColor: "#2563EB",
             defaultOutgoingParticipantID: "me-1",
+            latestMessageID: MessageID(rawValue: "demo-1-m-2"),
             participants: [
                 Participant(
                     id: ParticipantID(rawValue: "p-alex"),

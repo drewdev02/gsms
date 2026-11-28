@@ -94,4 +94,30 @@ struct TimelineComposerTests {
         #expect(day2Label == "Today")
         #expect(item5.isFirstInCluster && item5.isLastInCluster && item5.showSenderName)
     }
+
+    @Test func typerDisplayLabelMatchesNormalizedNumbers() {
+        let conv = Conversation(
+            id: ConversationID(rawValue: "grp-1"),
+            title: "Design Team",
+            snippet: "",
+            lastMessageAt: Date(),
+            unreadCount: 0,
+            isMuted: false,
+            isRCS: true,
+            isGroup: true,
+            participants: [
+                Participant(
+                    id: ParticipantID(rawValue: "p-maya"),
+                    name: "Maya Chen",
+                    formattedNumber: "(555) 123-4567",
+                    normalizedNumber: "+15551234567",
+                    isMe: false,
+                    isVisible: true
+                ),
+            ]
+        )
+
+        #expect(TimelineGrouping.typerDisplayLabel(for: "(555) 123-4567", in: conv) == "Maya Chen")
+        #expect(TimelineGrouping.typerDisplayLabel(for: "+1 555 123 4567", in: conv) == "Maya Chen")
+    }
 }

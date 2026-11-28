@@ -15,6 +15,7 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
     private var storedMessages: [ConversationID: [Message]]
     private var storedContacts: [Contact]
     private var storedSIMs: [SIMInfo]
+    private var failNextConnectError: Error?
     private var failNextSendError: Error?
 
     init(
@@ -33,6 +34,10 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
 
     var isPaired: Bool { paired }
 
+    func setNextConnectError(_ error: Error?) {
+        failNextConnectError = error
+    }
+
     func setNextSendError(_ error: Error?) {
         failNextSendError = error
     }
@@ -46,6 +51,10 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
 
     func connect() async throws {
         guard paired else { throw PairingFailure.missingCookies }
+        if let failNextConnectError {
+            self.failNextConnectError = nil
+            throw failNextConnectError
+        }
         connectCallCount += 1
         continuation.yield(.health(.connected(sessionID: "fake-session")))
         continuation.yield(.simCards(storedSIMs))
@@ -119,6 +128,27 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
         var list = storedMessages[request.conversationID] ?? []
         list.append(echoed)
         storedMessages[request.conversationID] = list
+        if let idx = storedConversations.firstIndex(where: { $0.id == request.conversationID }) {
+            let conv = storedConversations[idx]
+            storedConversations[idx] = Conversation(
+                id: conv.id,
+                stableID: conv.stableID,
+                title: conv.title,
+                snippet: request.text,
+                lastMessageAt: echoed.sentAt,
+                unreadCount: 0,
+                isMuted: conv.isMuted,
+                isArchived: conv.isArchived,
+                isRCS: conv.isRCS,
+                isGroup: conv.isGroup,
+                avatarHexColor: conv.avatarHexColor,
+                defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+                latestMessageID: echoed.id,
+                participants: conv.participants,
+                simNumber: conv.simNumber
+            )
+            continuation.yield(.conversation(storedConversations[idx]))
+        }
         continuation.yield(.message(echoed, isOld: false))
     }
 
@@ -224,7 +254,9 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
         continuation.yield(.conversation(created))
         return created
     }
+}
 
+extension FakeBackend {
     func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
         guard !cookies.isEmpty else { throw PairingFailure.missingCookies }
         let idx = deviceIndex ?? 0

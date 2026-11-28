@@ -49,6 +49,7 @@ public struct Conversation: Identifiable, Hashable, Sendable, Codable {
     public let isGroup: Bool
     public let avatarHexColor: String?
     public let defaultOutgoingParticipantID: String?
+    public let latestMessageID: MessageID?
     public let participants: [Participant]
     public let simNumber: Int32?
 
@@ -65,6 +66,7 @@ public struct Conversation: Identifiable, Hashable, Sendable, Codable {
         isGroup: Bool,
         avatarHexColor: String? = nil,
         defaultOutgoingParticipantID: String? = nil,
+        latestMessageID: MessageID? = nil,
         participants: [Participant] = [],
         simNumber: Int32? = nil
     ) {
@@ -80,6 +82,7 @@ public struct Conversation: Identifiable, Hashable, Sendable, Codable {
         self.isGroup = isGroup
         self.avatarHexColor = avatarHexColor
         self.defaultOutgoingParticipantID = defaultOutgoingParticipantID
+        self.latestMessageID = latestMessageID
         self.participants = participants
         self.simNumber = simNumber
     }

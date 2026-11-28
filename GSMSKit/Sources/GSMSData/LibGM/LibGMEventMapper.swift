@@ -57,13 +57,16 @@ public enum LibGMEventMapper {
     public static func mapConversation(_ conv: Conversations_Conversation) -> Conversation {
         let identity = GMStableConversationIdentity.make(conversation: conv)
         let participants = conv.participants.map(mapParticipant)
-        let fallbackTitle = participants.first(where: { !$0.isMe })?.name ?? conv.conversationID
+        let fallbackTitle = participants.first(where: { !$0.isMe && !$0.name.isEmpty })?.name
+            ?? participants.first(where: { !$0.name.isEmpty })?.name
+            ?? conv.conversationID
         let title = conv.name.isEmpty ? fallbackTitle : conv.name
         let seconds = TimeInterval(conv.lastMessageTimestamp) / 1_000_000
         let lastDate = conv.lastMessageTimestamp > 0 ? Date(timeIntervalSince1970: seconds) : Date.distantPast
         let simNumber: Int32? = (conv.hasSimCard && conv.simCard.hasSimdata && conv.simCard.simdata.hasSimpayload)
             ? conv.simCard.simdata.simpayload.simnumber
             : nil
+        let latestID = conv.latestMessageID.isEmpty ? nil : MessageID(rawValue: conv.latestMessageID)
 
         return Conversation(
             id: ConversationID(rawValue: conv.conversationID),
@@ -78,6 +81,7 @@ public enum LibGMEventMapper {
             isGroup: conv.isGroupChat,
             avatarHexColor: conv.avatarHexColor.isEmpty ? nil : conv.avatarHexColor,
             defaultOutgoingParticipantID: conv.defaultOutgoingID.isEmpty ? nil : conv.defaultOutgoingID,
+            latestMessageID: latestID,
             participants: participants,
             simNumber: simNumber
         )
@@ -107,7 +111,7 @@ public enum LibGMEventMapper {
         let statusType = msg.messageStatus.status
         let raw = statusType.rawValue
         let isOutgoing = raw >= 1 && raw < 100
-        let isTombstone = raw >= 200 && raw < 300
+        let isTombstone = (raw >= 200 && raw < 300) || statusType == .messageDeleted
         let seconds = TimeInterval(msg.timestamp) / 1_000_000
         let sentAt = msg.timestamp > 0 ? Date(timeIntervalSince1970: seconds) : Date()
         let sender = resolveSenderName(for: msg)
@@ -160,10 +164,11 @@ public enum LibGMEventMapper {
     public static func mapContact(_ contact: Conversations_Contact) -> Contact {
         let rawNumber = contact.number.number
         let formatted = contact.number.hasFormattedNumber ? contact.number.formattedNumber : nil
+        let displayName = contact.name.isEmpty ? (formatted ?? rawNumber) : contact.name
         return Contact(
             id: contact.contactID.isEmpty ? contact.participantID : contact.contactID,
             participantID: contact.participantID,
-            name: contact.name,
+            name: displayName,
             phoneNumber: rawNumber,
             formattedNumber: formatted,
             avatarHexColor: contact.avatarHexColor.isEmpty ? nil : contact.avatarHexColor
@@ -187,11 +192,12 @@ public enum LibGMEventMapper {
 
     private static func resolveSenderName(for msg: Conversations_Message) -> String {
         if msg.hasSenderParticipant {
-            if !msg.senderParticipant.fullName.isEmpty {
-                return msg.senderParticipant.fullName
+            let mapped = mapParticipant(msg.senderParticipant)
+            if !mapped.name.isEmpty {
+                return mapped.name
             }
-            if !msg.senderParticipant.firstName.isEmpty {
-                return msg.senderParticipant.firstName
+            if !mapped.formattedNumber.isEmpty {
+                return mapped.formattedNumber
             }
         }
         return msg.participantID
@@ -200,7 +206,7 @@ public enum LibGMEventMapper {
     private static func mapStatus(_ status: Conversations_MessageStatusType) -> MessageStatus {
         switch status {
         case .outgoingSending, .outgoingResending, .outgoingYetToSend,
-             .outgoingSendAfterProcessing, .outgoingValidating:
+             .outgoingSendAfterProcessing, .outgoingValidating, .outgoingAwaitingRetry:
             return .sending
         case .outgoingComplete, .outgoingNotDeliveredYet:
             return .sent

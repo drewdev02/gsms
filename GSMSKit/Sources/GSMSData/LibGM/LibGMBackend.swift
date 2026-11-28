@@ -29,6 +29,7 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
     private var client: GMClient?
     private var activePairingSession: PairingSession?
     private var currentDeviceIndex: Int = 0
+    private var isQRPairingPending = false
 
     public init(
         serviceIdentifier: String = KeychainConfig.serviceIdentifier(
@@ -100,6 +101,7 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
         }
         let client = try await ensureClient()
         await client.authData.setCookies(filtered)
+        try await client.saveAuthData(to: store)
         try await reconnect()
     }
 
@@ -181,9 +183,11 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
 
     public func startQRPairing() async throws -> String {
         let client = try await resetClientForPairing()
+        isQRPairingPending = true
         do {
             return try await client.startLogin()
         } catch {
+            isQRPairingPending = false
             await client.disconnect()
             let safeMessage = Redaction.scrub(error.localizedDescription)
             libGMLog.error("startQRPairing error: \(safeMessage, privacy: .public)")
@@ -193,6 +197,7 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
 
     public func unpair() async throws {
         activePairingSession = nil
+        isQRPairingPending = false
         if let client {
             try? await client.unpair()
             await client.disconnect()
@@ -206,7 +211,7 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
     func ensureClient() async throws -> GMClient {
         if let client { return client }
         let savedAuth = try store.load()
-        let created = await GMClient(authData: savedAuth, autoReconnectAfterPairing: true)
+        let created = await GMClient(authData: savedAuth, autoReconnectAfterPairing: false)
         await created.setEventHandler { [weak self] event in
             await self?.handleRawEvent(event)
         }
@@ -217,7 +222,8 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
     private func resetClientForPairing() async throws -> GMClient {
         await client?.disconnect()
         activePairingSession = nil
-        let created = await GMClient(authData: nil, autoReconnectAfterPairing: true)
+        isQRPairingPending = false
+        let created = await GMClient(authData: nil, autoReconnectAfterPairing: false)
         await created.setEventHandler { [weak self] event in
             await self?.handleRawEvent(event)
         }
@@ -228,23 +234,33 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
     private func handleConnectionFailure(_ error: Error) {
         let safe = Redaction.scrub(error.localizedDescription)
         libGMLog.error("Connection failed: \(safe, privacy: .public)")
-        if case GMHTTPError.httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
+        if Self.isAuthFailure(error) {
             continuation.yield(.health(.sessionExpired))
         } else {
             continuation.yield(.health(.disconnected))
+        }
+    }
+}
+
+extension LibGMBackend {
+    private static func isAuthFailure(_ error: Error) -> Bool {
+        switch error {
+        case GMHTTPError.httpError(let statusCode, _),
+             GMHTTPError.requestError(let statusCode, _, _):
+            return statusCode == 401 || statusCode == 403
+        default:
+            return false
         }
     }
 
     private func handleRawEvent(_ event: GMEvent) async {
         switch event {
         case .pairSuccessful, .authTokenRefreshed:
-            if let client {
-                do {
-                    try await client.saveAuthData(to: store)
-                } catch {
-                    let safe = Redaction.scrub(error.localizedDescription)
-                    libGMLog.error("Keychain save failed: \(safe, privacy: .public)")
-                }
+            await persistAuthDataIfNeeded()
+            if case .pairSuccessful = event, isQRPairingPending {
+                isQRPairingPending = false
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
             }
         case .httpError(let info):
             libGMLog.error(
@@ -267,6 +283,16 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
         let sessionID = await client?.currentSessionID ?? ""
         if let mapped = LibGMEventMapper.map(event, deviceIndex: currentDeviceIndex, sessionID: sessionID) {
             continuation.yield(mapped)
+        }
+    }
+
+    private func persistAuthDataIfNeeded() async {
+        guard let client else { return }
+        do {
+            try await client.saveAuthData(to: store)
+        } catch {
+            let safe = Redaction.scrub(error.localizedDescription)
+            libGMLog.error("Keychain save failed: \(safe, privacy: .public)")
         }
     }
 

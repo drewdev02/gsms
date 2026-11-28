@@ -16,6 +16,7 @@ struct NewConversationSheet: View {
     @State private var groupName = ""
     @State private var preferRCSGroup = true
     @State private var isStarting = false
+    @State private var errorMessage: String?
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -56,12 +57,32 @@ struct NewConversationSheet: View {
             recipientEntrySection
             Divider()
             contactsListSection
+            errorBanner
             Divider()
             footerBar
         }
         .frame(minWidth: 430, idealWidth: 460, minHeight: 440, idealHeight: 490)
         .task {
             await store.refreshContacts()
+        }
+    }
+
+    @ViewBuilder
+    private var errorBanner: some View {
+        if let errorMessage {
+            Divider()
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color.red.opacity(0.08))
         }
     }
 
@@ -154,30 +175,9 @@ struct NewConversationSheet: View {
                 )
             } else {
                 ForEach(matchingContacts) { contact in
-                    Button {
+                    NewConversationContactRow(contact: contact) {
                         addContact(contact)
-                    } label: {
-                        HStack(spacing: 10) {
-                            AvatarView(
-                                title: contact.name,
-                                hexColor: contact.avatarHexColor,
-                                isGroup: false,
-                                size: 28
-                            )
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(contact.name)
-                                    .font(.body.weight(.medium))
-                                Text(contact.formattedNumber ?? contact.phoneNumber)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "plus.circle")
-                                .foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -202,7 +202,7 @@ struct NewConversationSheet: View {
             }
             .buttonStyle(.borderedProminent)
             .disabled(!canStartConversation)
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(.return, modifiers: .command)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -232,6 +232,7 @@ struct NewConversationSheet: View {
         let key = PhoneNormalization.matchingKey(raw)
         recipients.append(RecipientChip(id: key, displayName: raw, phoneNumber: raw))
         query = ""
+        errorMessage = nil
     }
 
     private func addContact(_ contact: Contact) {
@@ -245,6 +246,7 @@ struct NewConversationSheet: View {
             )
         )
         query = ""
+        errorMessage = nil
     }
 
     private func startConversation() async {
@@ -255,6 +257,7 @@ struct NewConversationSheet: View {
         guard !numbers.isEmpty else { return }
 
         isStarting = true
+        errorMessage = nil
         defer { isStarting = false }
 
         let cleanedGroupName = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,6 +269,39 @@ struct NewConversationSheet: View {
         )
         if created != nil {
             dismiss()
+        } else {
+            errorMessage = store.connectionModel.errorMessage
+                ?? "Couldn't start conversation. Check your connection and phone number."
         }
+    }
+}
+
+private struct NewConversationContactRow: View {
+    let contact: Contact
+    let onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 10) {
+                AvatarView(
+                    title: contact.name,
+                    hexColor: contact.avatarHexColor,
+                    isGroup: false,
+                    size: 28
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(contact.name)
+                        .font(.body.weight(.medium))
+                    Text(contact.formattedNumber ?? contact.phoneNumber)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "plus.circle")
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

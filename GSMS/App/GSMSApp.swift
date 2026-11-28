@@ -30,12 +30,16 @@ struct GSMSApp: App {
         if !runningInTests {
             createdStore.notifier = SystemNotifier { [weak createdStore] conversationID in
                 Task { @MainActor in
-                    NSApp.activate(ignoringOtherApps: true)
-                    let targetWindow = NSApp.windows.first {
-                        $0.canBecomeMain && $0.sheetParent == nil && !($0 is NSPanel)
+                    if let delegate = NSApp.delegate as? AppDelegate {
+                        delegate.showMainWindow()
+                    } else {
+                        NSApp.activate(ignoringOtherApps: true)
+                        let targetWindow = NSApp.windows.first {
+                            $0.canBecomeMain && $0.sheetParent == nil && !($0 is NSPanel)
+                        }
+                        targetWindow?.makeKeyAndOrderFront(nil)
+                        createdStore?.windowVisibilityChanged(true)
                     }
-                    targetWindow?.makeKeyAndOrderFront(nil)
-                    createdStore?.windowVisibilityChanged(true)
                     await createdStore?.selectConversation(conversationID)
                 }
             }
@@ -45,7 +49,7 @@ struct GSMSApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        Window("GSMS", id: "main") {
             Group {
                 if case .paired = store.pairingPhase {
                     MainWorkspaceView(store: store)

@@ -12,7 +12,10 @@ struct TimelineView: View {
 
     var body: some View {
         let messages = store.timelineModel.messages(for: conversation.id)
-        let messagesByID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id.rawValue, $0) })
+        let messagesByID = Dictionary(
+            messages.map { ($0.id.rawValue, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         let rows = TimelineGrouping.buildRows(
             from: messages,
             isGroupConversation: conversation.isGroup
@@ -43,7 +46,9 @@ struct TimelineView: View {
 
                         if let typer {
                             TypingIndicatorBubble(
-                                senderLabel: resolvedTyperLabel(typer)
+                                senderLabel: conversation.isGroup
+                                    ? TimelineGrouping.typerDisplayLabel(for: typer, in: conversation)
+                                    : ""
                             )
                             .padding(.top, 8)
                         }
@@ -58,6 +63,7 @@ struct TimelineView: View {
                     .padding(.vertical, 12)
                 }
                 .onChange(of: conversation.id) { _, _ in
+                    anchorMessageID = nil
                     isNearBottom = true
                     scrollToBottom(proxy: proxy, animated: false)
                 }
@@ -100,7 +106,10 @@ struct TimelineView: View {
                 } else {
                     Button("Load Earlier Messages") {
                         anchorMessageID = existingMessages.first?.id
-                        Task { await store.loadMoreHistory(for: conversation.id) }
+                        Task {
+                            await store.loadMoreHistory(for: conversation.id)
+                            anchorMessageID = nil
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -186,13 +195,5 @@ struct TimelineView: View {
         } else {
             action()
         }
-    }
-
-    private func resolvedTyperLabel(_ rawNumber: String) -> String {
-        guard conversation.isGroup else { return "" }
-        let matched = conversation.participants.first {
-            $0.normalizedNumber == rawNumber || $0.formattedNumber == rawNumber
-        }
-        return matched?.name ?? rawNumber
     }
 }

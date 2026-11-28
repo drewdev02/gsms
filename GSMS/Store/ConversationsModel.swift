@@ -95,6 +95,7 @@ final class ConversationsModel {
                 isGroup: conv.isGroup,
                 avatarHexColor: conv.avatarHexColor,
                 defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+                latestMessageID: conv.latestMessageID ?? existing?.latestMessageID,
                 participants: conv.participants.isEmpty ? (existing?.participants ?? []) : conv.participants,
                 simNumber: conv.simNumber ?? existing?.simNumber
             )
@@ -121,6 +122,7 @@ final class ConversationsModel {
             isGroup: conv.isGroup,
             avatarHexColor: conv.avatarHexColor,
             defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+            latestMessageID: conv.latestMessageID,
             participants: conv.participants,
             simNumber: conv.simNumber
         )
@@ -142,6 +144,7 @@ final class ConversationsModel {
             isGroup: conv.isGroup,
             avatarHexColor: conv.avatarHexColor,
             defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+            latestMessageID: conv.latestMessageID,
             participants: conv.participants,
             simNumber: conv.simNumber
         )
@@ -165,6 +168,7 @@ final class ConversationsModel {
             isGroup: conv.isGroup,
             avatarHexColor: conv.avatarHexColor,
             defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+            latestMessageID: conv.latestMessageID,
             participants: conv.participants,
             simNumber: conv.simNumber
         )

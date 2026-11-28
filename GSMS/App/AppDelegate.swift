@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.delegate = self
             store?.windowVisibilityChanged(window.isVisible)
+            syncFocusState()
         }
     }
 
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         store?.windowVisibilityChanged(true)
+        syncFocusState()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -44,6 +46,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         store?.windowVisibilityChanged(true)
+        syncFocusState()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        syncFocusState()
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
@@ -54,6 +62,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidDeminiaturize(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         store?.windowVisibilityChanged(true)
+        syncFocusState()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        syncFocusState()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        syncFocusState()
     }
 
     func applicationShouldHandleReopen(
@@ -61,7 +78,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hasVisibleWindows flag: Bool
     ) -> Bool {
         showMainWindow()
-        return true
+        return false
+    }
+
+    private func syncFocusState() {
+        guard !isTestHost else { return }
+        let isVisible = mainWindow?.isVisible ?? false
+        let isActiveAndKey = NSApp.isActive && isVisible && (mainWindow?.isKeyWindow ?? false)
+        store?.appFocusChanged(isActiveAndKey)
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {

@@ -94,12 +94,14 @@ public final class WebViewSignIn: NSObject, SignInBrowser, SessionRenewing, WKNa
     public private(set) var webView: WKWebView?
 
     @ObservationIgnored private let data: any SignInWebData
+    @ObservationIgnored private var activeRenewalID: UUID?
 
     public init(data: any SignInWebData = WKWebsiteDataStore(forIdentifier: WebViewSignIn.storeID)) {
         self.data = data
     }
 
     public func start() async throws {
+        activeRenewalID = nil
         close()
         signInLog.notice("In-app Google sign-in started")
         startHiddenWebViewIfSupported()
@@ -114,10 +116,21 @@ public final class WebViewSignIn: NSObject, SignInBrowser, SessionRenewing, WKNa
         timeout: Duration,
         pollInterval: Duration = .milliseconds(200)
     ) async throws -> [SessionCookie] {
-        close()
-        defer { close() }
+        let renewalID = UUID()
+        activeRenewalID = renewalID
+        if !presented {
+            close()
+            startHiddenWebViewIfSupported()
+        }
+        defer {
+            if activeRenewalID == renewalID {
+                activeRenewalID = nil
+                if !presented {
+                    close()
+                }
+            }
+        }
         signInLog.notice("Starting silent Google cookie renewal")
-        startHiddenWebViewIfSupported()
 
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {

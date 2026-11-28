@@ -22,6 +22,7 @@ final class ChatStore {
     private(set) var contacts: [Contact] = []
     private(set) var isSyncing = false
     private(set) var isWindowVisible = true
+    private(set) var isFrontmostKey = true
     var isPresentingNewConversation = false
 
     var connectionHealth: ConnectionHealth { connectionModel.health }
@@ -46,7 +47,9 @@ final class ChatStore {
     private(set) var signInFlow: SignInFlow!
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
+    @ObservationIgnored var renewalTask: Task<Void, Never>?
     @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var hasCompletedInitialSync = false
     @ObservationIgnored private var didAttemptSilentRenewal = false
     @ObservationIgnored var lastTypingSentAt: Date = .distantPast
 
@@ -106,6 +109,7 @@ final class ChatStore {
             if let selectedConversationID {
                 await loadInitialMessagesIfNeeded(for: selectedConversationID)
             }
+            hasCompletedInitialSync = true
             scheduleSnapshotSave()
         } catch {
             connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
@@ -131,7 +135,12 @@ final class ChatStore {
         connectionModel.errorMessage = nil
         do {
             try await backend.reconnect()
-            await refreshConversations()
+            if !hasCompletedInitialSync {
+                await connectAndLoad()
+                await refreshContacts()
+            } else {
+                await refreshConversations()
+            }
         } catch {
             connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
         }
@@ -139,6 +148,8 @@ final class ChatStore {
 
     func signOut() async {
         connectionModel.reset()
+        renewalTask?.cancel()
+        renewalTask = nil
         snapshotSaveTask?.cancel()
         snapshotSaveTask = nil
         try? await snapshotStore?.clear()
@@ -148,13 +159,21 @@ final class ChatStore {
         draftsModel.reset()
         selectedConversationID = nil
         contacts = []
+        hasCompletedInitialSync = false
         didAttemptSilentRenewal = false
         pairingPhase = .idle
     }
 
     func windowVisibilityChanged(_ visible: Bool) {
         isWindowVisible = visible
+        if !visible {
+            isFrontmostKey = false
+        }
         connectionModel.updateActivityAssertion(windowVisible: visible)
+    }
+
+    func updateFrontmostKey(_ activeAndKey: Bool) {
+        isFrontmostKey = activeAndKey
     }
 
     func setSilentRenewalAttempted(_ attempted: Bool) {
@@ -204,6 +223,8 @@ final class ChatStore {
     }
 
     func flushBeforeTermination() async {
+        renewalTask?.cancel()
+        renewalTask = nil
         snapshotSaveTask?.cancel()
         snapshotSaveTask = nil
         if let snapshotStore {

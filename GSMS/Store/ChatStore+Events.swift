@@ -11,7 +11,36 @@ extension ChatStore {
         case .health(let health):
             handleHealthEvent(health)
         case .conversation(let conversation):
-            conversationsModel.merge([conversation])
+            let isFrontmost = isWindowVisible && isFrontmostKey && selectedConversationID == conversation.id
+            let mergedConv: Conversation
+            if isFrontmost && conversation.unreadCount > 0 {
+                mergedConv = Conversation(
+                    id: conversation.id,
+                    stableID: conversation.stableID,
+                    title: conversation.title,
+                    snippet: conversation.snippet,
+                    lastMessageAt: conversation.lastMessageAt,
+                    unreadCount: 0,
+                    isMuted: conversation.isMuted,
+                    isArchived: conversation.isArchived,
+                    isRCS: conversation.isRCS,
+                    isGroup: conversation.isGroup,
+                    avatarHexColor: conversation.avatarHexColor,
+                    defaultOutgoingParticipantID: conversation.defaultOutgoingParticipantID,
+                    latestMessageID: conversation.latestMessageID,
+                    participants: conversation.participants,
+                    simNumber: conversation.simNumber
+                )
+                Task {
+                    await self.markConversationReadIfNeeded(
+                        conversation.id,
+                        explicitMessageID: conversation.latestMessageID
+                    )
+                }
+            } else {
+                mergedConv = conversation
+            }
+            conversationsModel.merge([mergedConv])
             scheduleSnapshotSave()
         case .message(let message, let isOld):
             handleIncomingMessage(message, isOld: isOld)
@@ -28,7 +57,10 @@ extension ChatStore {
         if case .paired = pairingPhase { wasPaired = true } else { wasPaired = false }
         applyPairingPhase(phase)
         if case .paired = phase, !wasPaired, conversationsModel.all.isEmpty, !isSyncing {
-            Task { await self.connectAndLoad() }
+            Task {
+                await self.connectAndLoad()
+                await self.refreshContacts()
+            }
         }
     }
 
@@ -61,12 +93,16 @@ extension ChatStore {
             return
         }
         setSilentRenewalAttempted(true)
-        Task { [weak self] in
+        renewalTask?.cancel()
+        renewalTask = Task { [weak self] in
             guard let self else { return }
+            defer { self.renewalTask = nil }
             do {
                 let cookies = try await renewer.renewGoogleCookies(timeout: .seconds(12))
+                guard !Task.isCancelled, case .paired = self.pairingPhase else { return }
                 try await refresher.refreshCookiesAndReconnect(cookies: cookies)
             } catch {
+                guard !Task.isCancelled, case .paired = self.pairingPhase else { return }
                 let safe = Redaction.scrub(error.localizedDescription)
                 chatStoreLog.notice("Silent cookie renewal skipped/failed: \(safe, privacy: .public)")
                 self.connectionModel.updateHealth(.sessionExpired)
@@ -81,7 +117,12 @@ extension ChatStore {
             timelineModel.clearTypingIfExpired(for: message.conversationID)
         }
         let conv = conversationsModel.all.first { $0.id == message.conversationID }
-        let isFrontmost = isWindowVisible && selectedConversationID == message.conversationID
+        let isFrontmost = isWindowVisible && isFrontmostKey && selectedConversationID == message.conversationID
+        if isFrontmost && !isOld && !message.isOutgoing && !message.isTombstone {
+            Task {
+                await self.markConversationReadIfNeeded(message.conversationID, explicitMessageID: message.id)
+            }
+        }
         let candidate = NotificationCandidate(
             message: message,
             conversationTitle: conv?.title ?? message.senderName,

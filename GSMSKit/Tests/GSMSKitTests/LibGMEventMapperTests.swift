@@ -155,6 +155,7 @@ struct LibGMEventMapperTests {
         var conv = Conversations_Conversation()
         conv.conversationID = "conv-9"
         conv.name = "Team Chat"
+        conv.latestMessageID = "msg-latest-99"
         conv.status = .archived
         conv.someKindOfGroupID.nestedID.id = "grp-9"
         conv.defaultOutgoingID = "me-1"
@@ -170,6 +171,7 @@ struct LibGMEventMapperTests {
 
         let mappedConv = LibGMEventMapper.mapConversation(conv)
         #expect(mappedConv.stableID == "rcs:grp-9")
+        #expect(mappedConv.latestMessageID == MessageID(rawValue: "msg-latest-99"))
         #expect(mappedConv.isArchived)
         #expect(mappedConv.defaultOutgoingParticipantID == "me-1")
         #expect(mappedConv.simNumber == 2)
@@ -184,5 +186,31 @@ struct LibGMEventMapperTests {
         let mappedContact = LibGMEventMapper.mapContact(protoContact)
         #expect(mappedContact.name == "Sam Lee")
         #expect(mappedContact.formattedNumber == "(555) 333-4444")
+    }
+
+    @Test func fallsBackToPhoneNumbersAndMapsDeletedAndAwaitingRetryStatuses() {
+        var unnamedContact = Conversations_Contact()
+        unnamedContact.contactID = "c-raw"
+        unnamedContact.participantID = "p-raw"
+        unnamedContact.number.number = "+15559990000"
+        unnamedContact.number.formattedNumber = "(555) 999-0000"
+        #expect(LibGMEventMapper.mapContact(unnamedContact).name == "(555) 999-0000")
+
+        var awaitingMsg = Conversations_Message()
+        awaitingMsg.messageID = "m-await"
+        awaitingMsg.conversationID = "c-1"
+        awaitingMsg.participantID = "p-18"
+        awaitingMsg.senderParticipant.id.number = "+15557778888"
+        awaitingMsg.senderParticipant.formattedNumber = "(555) 777-8888"
+        awaitingMsg.messageStatus.status = .outgoingAwaitingRetry
+        let mappedAwaiting = LibGMEventMapper.mapMessage(awaitingMsg)
+        #expect(mappedAwaiting.status == .sending)
+        #expect(mappedAwaiting.senderName == "(555) 777-8888")
+
+        var deletedMsg = Conversations_Message()
+        deletedMsg.messageID = "m-del"
+        deletedMsg.conversationID = "c-1"
+        deletedMsg.messageStatus.status = .messageDeleted
+        #expect(LibGMEventMapper.mapMessage(deletedMsg).isTombstone)
     }
 }

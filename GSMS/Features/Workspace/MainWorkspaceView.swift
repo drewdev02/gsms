@@ -67,6 +67,7 @@ struct MainWorkspaceView: View {
                 TimelineView(store: store, conversation: conversation)
                 Divider()
                 ComposerView(store: store, conversation: conversation)
+                    .id(conversation.id)
             }
         } else {
             ContentUnavailableView(
