@@ -20,6 +20,7 @@ struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
     let onSubmit: () -> Void
+    var onPasteAttachments: (([OutgoingAttachment], [String]) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text, lastConversationID: conversationID)
@@ -54,6 +55,7 @@ struct ComposerTextView: NSViewRepresentable {
         )
         textView.string = text
         textView.onSubmit = onSubmit
+        textView.onPasteAttachments = onPasteAttachments
         textView.setAccessibilityLabel(placeholder)
 
         scrollView.documentView = textView
@@ -63,6 +65,7 @@ struct ComposerTextView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? SubmitInterceptingTextView else { return }
         textView.onSubmit = onSubmit
+        textView.onPasteAttachments = onPasteAttachments
         textView.setAccessibilityLabel(placeholder)
         context.coordinator.textBinding = $text
 
@@ -141,6 +144,19 @@ struct ComposerTextView: NSViewRepresentable {
 
 private final class SubmitInterceptingTextView: NSTextView {
     var onSubmit: (() -> Void)?
+    var onPasteAttachments: (([OutgoingAttachment], [String]) -> Void)?
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        super.readablePasteboardTypes + [.png, .tiff, .fileURL]
+    }
+
+    override func paste(_ sender: Any?) {
+        if let result = ComposerAttachmentLoader.load(fromPasteboard: .general) {
+            onPasteAttachments?(result.attachments, result.errors)
+            return
+        }
+        super.paste(sender)
+    }
 
     override func keyDown(with event: NSEvent) {
         if ComposerKeyPolicy.shouldSubmit(

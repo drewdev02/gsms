@@ -1,5 +1,6 @@
 import GSMSDomain
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct TimelineView: View {
     @Bindable var store: ChatStore
@@ -7,6 +8,7 @@ struct TimelineView: View {
 
     @State private var isNearBottom = true
     @State private var anchorMessageID: MessageID?
+    @State private var isDropTargeted = false
 
     private let bottomAnchorID = "timeline-bottom-anchor"
 
@@ -87,6 +89,22 @@ struct TimelineView: View {
 
                 if !isNearBottom && !rows.isEmpty {
                     jumpToLatestButton(proxy: proxy)
+                }
+            }
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+                let targetConversationID = conversation.id
+                return ComposerAttachmentLoader.handleDrop(providers: providers) { attachments, _ in
+                    for attachment in attachments {
+                        store.draftsModel.addAttachment(attachment, for: targetConversationID)
+                    }
                 }
             }
         }
