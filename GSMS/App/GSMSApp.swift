@@ -133,6 +133,48 @@ struct GSMSApp: App {
                 }
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(!isPaired || store.selectedConversationID == nil)
+
+                Divider()
+
+                ForEach(1...9, id: \.self) { slot in
+                    Button("Select Conversation \(slot)") {
+                        let filtered = store.conversationsModel.filtered
+                        guard filtered.indices.contains(slot - 1) else { return }
+                        let targetID = filtered[slot - 1].id
+                        Task { await store.selectConversation(targetID) }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(slot)")), modifiers: .command)
+                    .disabled(!isPaired || store.conversationsModel.filtered.count < slot)
+                }
+            }
+
+            CommandMenu("Navigate") {
+                Button("Quick Switcher") {
+                    appDelegate.showMainWindow()
+                    store.isPresentingQuickSwitcher.toggle()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(!isPaired)
+
+                Divider()
+
+                Button("Find in Conversation") {
+                    store.isPresentingTimelineSearch = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(!isPaired || store.selectedConversationID == nil)
+
+                Button("Find Next Match") {
+                    store.timelineSearchNextTrigger += 1
+                }
+                .keyboardShortcut("g", modifiers: .command)
+                .disabled(!isPaired || !store.isPresentingTimelineSearch)
+
+                Button("Find Previous Match") {
+                    store.timelineSearchPreviousTrigger += 1
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(!isPaired || !store.isPresentingTimelineSearch)
             }
         }
     }

@@ -26,6 +26,11 @@ final class ChatStore {
     private(set) var latestOTP: OTPDetection?
     private(set) var otpBannerVisible = false
     var isPresentingNewConversation = false
+    var isPresentingQuickSwitcher = false
+    var isPresentingTimelineSearch = false
+    var timelineSearchQuery = ""
+    var timelineSearchNextTrigger = 0
+    var timelineSearchPreviousTrigger = 0
 
     var connectionHealth: ConnectionHealth { connectionModel.health }
     var conversations: [Conversation] { conversationsModel.all }

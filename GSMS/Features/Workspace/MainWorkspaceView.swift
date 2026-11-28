@@ -18,6 +18,25 @@ struct MainWorkspaceView: View {
                 OTPToastBanner(store: store)
             }
         }
+        .overlay {
+            if store.isPresentingQuickSwitcher {
+                ZStack {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            store.isPresentingQuickSwitcher = false
+                        }
+                    QuickSwitcherModal(store: store) {
+                        store.isPresentingQuickSwitcher = false
+                    }
+                    .padding(.top, 60)
+                }
+            }
+        }
+        .onChange(of: store.selectedConversationID) { _, _ in
+            store.isPresentingTimelineSearch = false
+            store.timelineSearchQuery = ""
+        }
         .toolbar {
             ToolbarItemGroup {
                 Button {
