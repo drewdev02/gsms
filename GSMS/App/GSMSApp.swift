@@ -88,12 +88,19 @@ struct GSMSApp: App {
                 }
             }
             .task {
-                appDelegate.store = store
+                appDelegate.configurePhase2Accessories(store: store)
                 updateDockBadge(count: store.conversationsModel.totalUnreadCount)
                 await store.start()
             }
             .onChange(of: store.conversationsModel.totalUnreadCount) { _, newCount in
                 updateDockBadge(count: newCount)
+                appDelegate.syncMenuBarAndHotKey()
+            }
+            .onChange(of: store.preferences.showMenuBarItem) { _, _ in
+                appDelegate.syncMenuBarAndHotKey()
+            }
+            .onChange(of: store.preferences.globalHotKeyEnabled) { _, _ in
+                appDelegate.syncMenuBarAndHotKey()
             }
         }
         .commands {

@@ -7,9 +7,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     weak var store: ChatStore?
     private weak var mainWindow: NSWindow?
     private var isExplicitQuit = false
+    private var menuBarController: MenuBarController?
+    private var hotKeyManager: GlobalHotKeyManager?
 
     private var isTestHost: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    func configurePhase2Accessories(store: ChatStore) {
+        self.store = store
+        guard !isTestHost else { return }
+        if menuBarController == nil {
+            menuBarController = MenuBarController(store: store) { [weak self, weak store] conversationID in
+                self?.showMainWindow()
+                if let conversationID {
+                    Task { await store?.selectConversation(conversationID) }
+                }
+            }
+        }
+        if hotKeyManager == nil {
+            hotKeyManager = GlobalHotKeyManager { [weak self] in
+                self?.toggleMainWindowFromHotKey()
+            }
+        }
+        syncMenuBarAndHotKey()
+    }
+
+    func syncMenuBarAndHotKey() {
+        guard !isTestHost, let store else { return }
+        menuBarController?.sync(
+            showMenuBarItem: store.preferences.showMenuBarItem,
+            unreadCount: store.conversationsModel.totalUnreadCount
+        )
+        hotKeyManager?.setEnabled(store.preferences.globalHotKeyEnabled)
+    }
+
+    private func toggleMainWindowFromHotKey() {
+        if let window = mainWindow, NSApp.isActive, window.isVisible, window.isKeyWindow {
+            window.orderOut(nil)
+            store?.windowVisibilityChanged(false)
+        } else {
+            showMainWindow()
+        }
     }
 
     func registerMainWindow(_ window: NSWindow?) {
@@ -108,6 +147,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 store?.isPresentingNewConversation = true
             }
         )
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        hotKeyManager?.unregister()
+        menuBarController?.detach()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
