@@ -20,15 +20,30 @@ struct GSMSApp: App {
             : LibGMBackend()
         let snapshotStore: LaunchSnapshotStore? = runningInTests ? nil : LaunchSnapshotStore()
         let contactsResolver: (any ContactsResolving)? = runningInTests ? nil : MacContactsResolver()
+        let preferences = AppPreferences(
+            defaults: runningInTests
+                ? (UserDefaults(suiteName: "com.gsms.tests.app.\(ProcessInfo.processInfo.processIdentifier)")
+                    ?? .standard)
+                : .standard
+        )
 
         let createdStore = ChatStore(
             backend: backend,
             browser: WebViewSignIn(),
             snapshotStore: snapshotStore,
-            contactsResolver: contactsResolver
+            contactsResolver: contactsResolver,
+            preferences: preferences
         )
         if !runningInTests {
-            createdStore.notifier = SystemNotifier { [weak createdStore] conversationID in
+            createdStore.notifier = Self.makeNotifier(for: createdStore)
+        }
+
+        _store = State(initialValue: createdStore)
+    }
+
+    private static func makeNotifier(for store: ChatStore) -> SystemNotifier {
+        SystemNotifier(
+            onSelectConversation: { [weak store] conversationID in
                 Task { @MainActor in
                     if let delegate = NSApp.delegate as? AppDelegate {
                         delegate.showMainWindow()
@@ -38,14 +53,21 @@ struct GSMSApp: App {
                             $0.canBecomeMain && $0.sheetParent == nil && !($0 is NSPanel)
                         }
                         targetWindow?.makeKeyAndOrderFront(nil)
-                        createdStore?.windowVisibilityChanged(true)
+                        store?.windowVisibilityChanged(true)
                     }
-                    await createdStore?.selectConversation(conversationID)
+                    await store?.selectConversation(conversationID)
                 }
+            },
+            onQuickReply: { [weak store] conversationID, replyText in
+                await store?.sendQuickReply(text: replyText, to: conversationID)
+            },
+            onMarkRead: { [weak store] conversationID in
+                await store?.markConversationReadIfNeeded(conversationID)
+            },
+            onCopyOTP: { [weak store] code in
+                store?.copyOTPToPasteboard(code)
             }
-        }
-
-        _store = State(initialValue: createdStore)
+        )
     }
 
     var body: some Scene {

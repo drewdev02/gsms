@@ -18,6 +18,26 @@ struct NotificationCandidate: Sendable, Equatable {
     let isOld: Bool
     let isMuted: Bool
     let isConversationActiveAndFrontmost: Bool
+    let otpCode: String?
+    let playSound: Bool
+
+    init(
+        message: Message,
+        conversationTitle: String,
+        isOld: Bool,
+        isMuted: Bool,
+        isConversationActiveAndFrontmost: Bool,
+        otpCode: String? = nil,
+        playSound: Bool = true
+    ) {
+        self.message = message
+        self.conversationTitle = conversationTitle
+        self.isOld = isOld
+        self.isMuted = isMuted
+        self.isConversationActiveAndFrontmost = isConversationActiveAndFrontmost
+        self.otpCode = otpCode
+        self.playSound = playSound
+    }
 }
 
 @MainActor
@@ -80,9 +100,16 @@ private final class UserNotificationCenterAdapter: NotificationCenterClient {
 @MainActor
 final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotificationCenterDelegate {
     static let messageCategoryID = "GSMS_MESSAGE"
+    static let otpCategoryID = "GSMS_MESSAGE_OTP"
+    static let replyActionID = "GSMS_REPLY"
+    static let markReadActionID = "GSMS_MARK_READ"
+    static let copyOTPActionID = "GSMS_COPY_OTP"
 
     private let center: any NotificationCenterClient
     private let onSelectConversation: @MainActor (ConversationID) -> Void
+    private let onQuickReply: (@MainActor (ConversationID, String) async -> Void)?
+    private let onMarkRead: (@MainActor (ConversationID) async -> Void)?
+    private let onCopyOTP: (@MainActor (String) -> Void)?
     private var didRegisterCategories = false
     private var didRequestAuth = false
 
@@ -90,18 +117,35 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
         self.init(onSelectConversation: { _ in })
     }
 
-    convenience init(onSelectConversation: @escaping @MainActor (ConversationID) -> Void) {
+    convenience init(
+        onSelectConversation: @escaping @MainActor (ConversationID) -> Void,
+        onQuickReply: (@MainActor (ConversationID, String) async -> Void)? = nil,
+        onMarkRead: (@MainActor (ConversationID) async -> Void)? = nil,
+        onCopyOTP: (@MainActor (String) -> Void)? = nil
+    ) {
         let adapter = UserNotificationCenterAdapter()
-        self.init(center: adapter, onSelectConversation: onSelectConversation)
+        self.init(
+            center: adapter,
+            onSelectConversation: onSelectConversation,
+            onQuickReply: onQuickReply,
+            onMarkRead: onMarkRead,
+            onCopyOTP: onCopyOTP
+        )
         adapter.setDelegate(self)
     }
 
     init(
         center: any NotificationCenterClient,
-        onSelectConversation: @escaping @MainActor (ConversationID) -> Void
+        onSelectConversation: @escaping @MainActor (ConversationID) -> Void,
+        onQuickReply: (@MainActor (ConversationID, String) async -> Void)? = nil,
+        onMarkRead: (@MainActor (ConversationID) async -> Void)? = nil,
+        onCopyOTP: (@MainActor (String) -> Void)? = nil
     ) {
         self.center = center
         self.onSelectConversation = onSelectConversation
+        self.onQuickReply = onQuickReply
+        self.onMarkRead = onMarkRead
+        self.onCopyOTP = onCopyOTP
         super.init()
     }
 
@@ -131,11 +175,15 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
 
         let content = UNMutableNotificationContent()
         content.title = request.conversationTitle
-        content.body = request.message.body
-        content.sound = .default
+        content.body = notificationBody(for: request.message)
+        content.sound = request.playSound ? .default : nil
         content.threadIdentifier = request.message.conversationID.rawValue
-        content.categoryIdentifier = Self.messageCategoryID
-        content.userInfo = ["conversationID": request.message.conversationID.rawValue]
+        content.categoryIdentifier = request.otpCode == nil ? Self.messageCategoryID : Self.otpCategoryID
+        var info: [String: String] = ["conversationID": request.message.conversationID.rawValue]
+        if let otpCode = request.otpCode {
+            info["otpCode"] = otpCode
+        }
+        content.userInfo = info
 
         let item = UNNotificationRequest(
             identifier: request.message.id.rawValue,
@@ -162,17 +210,51 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
         onSelectConversation(ConversationID(rawValue: rawID))
     }
 
+    func handleAction(
+        identifier: String,
+        userInfo: [AnyHashable: Any],
+        inputText: String?
+    ) async {
+        let rawConvID = userInfo["conversationID"] as? String
+        let rawOTP = userInfo["otpCode"] as? String
+
+        switch identifier {
+        case Self.replyActionID:
+            guard let rawConvID, !rawConvID.isEmpty,
+                  let trimmed = inputText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty else {
+                return
+            }
+            await onQuickReply?(ConversationID(rawValue: rawConvID), trimmed)
+        case Self.markReadActionID:
+            guard let rawConvID, !rawConvID.isEmpty else { return }
+            await onMarkRead?(ConversationID(rawValue: rawConvID))
+        case Self.copyOTPActionID:
+            guard let rawOTP, !rawOTP.isEmpty else { return }
+            onCopyOTP?(rawOTP)
+        default:
+            if let rawConvID, !rawConvID.isEmpty {
+                onSelectConversation(ConversationID(rawValue: rawConvID))
+            }
+        }
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let rawID = response.notification.request.content.userInfo["conversationID"] as? String
+        let actionID = response.actionIdentifier
+        let userInfo = response.notification.request.content.userInfo
+        let convID = userInfo["conversationID"] as? String
+        let otpCode = userInfo["otpCode"] as? String
+        let replyText = (response as? UNTextInputNotificationResponse)?.userText
         let box = SendableCompletion(call: completionHandler)
         Task { @MainActor [weak self] in
-            if let rawID, !rawID.isEmpty {
-                self?.onSelectConversation(ConversationID(rawValue: rawID))
-            }
+            var safeInfo: [String: String] = [:]
+            if let convID { safeInfo["conversationID"] = convID }
+            if let otpCode { safeInfo["otpCode"] = otpCode }
+            await self?.handleAction(identifier: actionID, userInfo: safeInfo, inputText: replyText)
             box.call()
         }
     }
@@ -185,15 +267,51 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
         completionHandler([.banner, .sound, .badge])
     }
 
+    private func notificationBody(for message: Message) -> String {
+        let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return message.body
+        }
+        if let first = message.attachments.first {
+            return "Attachment: \(first.fileName)"
+        }
+        return "New message"
+    }
+
     private func registerCategoriesIfNeeded() {
         guard !didRegisterCategories else { return }
         didRegisterCategories = true
-        let category = UNNotificationCategory(
+
+        let replyAction = UNTextInputNotificationAction(
+            identifier: Self.replyActionID,
+            title: "Reply",
+            options: [],
+            textInputButtonTitle: "Send",
+            textInputPlaceholder: "Reply…"
+        )
+        let markReadAction = UNNotificationAction(
+            identifier: Self.markReadActionID,
+            title: "Mark as Read",
+            options: []
+        )
+        let copyOTPAction = UNNotificationAction(
+            identifier: Self.copyOTPActionID,
+            title: "Copy Code",
+            options: []
+        )
+
+        let standard = UNNotificationCategory(
             identifier: Self.messageCategoryID,
-            actions: [],
+            actions: [replyAction, markReadAction],
             intentIdentifiers: [],
             options: [.customDismissAction]
         )
-        center.setNotificationCategories([category])
+        let otp = UNNotificationCategory(
+            identifier: Self.otpCategoryID,
+            actions: [copyOTPAction, replyAction, markReadAction],
+            intentIdentifiers: [],
+            options: [.customDismissAction]
+        )
+        center.setNotificationCategories([standard, otp])
     }
 }

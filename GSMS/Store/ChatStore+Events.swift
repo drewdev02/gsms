@@ -124,8 +124,10 @@ extension ChatStore {
                 await self.markConversationReadIfNeeded(message.conversationID, explicitMessageID: message.id)
             }
         }
+        var detectedOTP: OTPDetection?
         if !isOld && !message.isOutgoing && !message.isTombstone && !isMutedOrArchived,
            let otp = OTPDetector.detect(in: message.body) {
+            detectedOTP = otp
             handleDetectedOTP(otp, isFrontmost: isFrontmost)
         }
         let candidate = NotificationCandidate(
@@ -133,7 +135,9 @@ extension ChatStore {
             conversationTitle: conv?.title ?? message.senderName,
             isOld: isOld,
             isMuted: isMutedOrArchived,
-            isConversationActiveAndFrontmost: isFrontmost
+            isConversationActiveAndFrontmost: isFrontmost,
+            otpCode: detectedOTP?.code,
+            playSound: preferences.soundOnNotification
         )
         if SystemNotifier.shouldDeliver(candidate) {
             onIncomingNotification?(message)

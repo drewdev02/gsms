@@ -14,6 +14,9 @@ struct MainWorkspaceView: View {
                 ConnectionHealthBanner(store: store)
                 detailContent
             }
+            .overlay(alignment: .top) {
+                OTPToastBanner(store: store)
+            }
         }
         .toolbar {
             ToolbarItemGroup {
