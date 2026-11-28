@@ -22,6 +22,7 @@ final class ChatStore {
     private(set) var contacts: [Contact] = []
     private(set) var isSyncing = false
     private(set) var isWindowVisible = true
+    var isPresentingNewConversation = false
 
     var connectionHealth: ConnectionHealth { connectionModel.health }
     var conversations: [Conversation] { conversationsModel.all }
@@ -198,22 +199,36 @@ final class ChatStore {
         snapshotSaveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled else { return }
-            let trimmedMessages = Dictionary(
-                uniqueKeysWithValues: self.timelineModel.messagesByConversation.map { key, msgs in
-                    (key, Array(msgs.suffix(30)))
-                }
-            )
-            let snapshot = LaunchSnapshot(
-                conversations: Array(self.conversationsModel.all.prefix(100)),
-                messagesByConversation: trimmedMessages,
-                simCards: self.connectionModel.simCards,
-                drafts: self.draftsModel.draftsByConversation,
-                pinnedConversationIDs: self.conversationsModel.pinnedIDs,
-                unreadOverlayIDs: self.conversationsModel.unreadOverlayIDs,
-                lastSelectedConversationID: self.selectedConversationID
-            )
-            try? await snapshotStore.save(snapshot)
+            try? await snapshotStore.save(self.makeSnapshot())
         }
+    }
+
+    func flushBeforeTermination() async {
+        snapshotSaveTask?.cancel()
+        snapshotSaveTask = nil
+        if let snapshotStore {
+            try? await snapshotStore.save(makeSnapshot())
+        }
+        eventTask?.cancel()
+        eventTask = nil
+        await backend.disconnect()
+    }
+
+    private func makeSnapshot() -> LaunchSnapshot {
+        let trimmedMessages = Dictionary(
+            uniqueKeysWithValues: timelineModel.messagesByConversation.map { key, msgs in
+                (key, Array(msgs.suffix(30)))
+            }
+        )
+        return LaunchSnapshot(
+            conversations: Array(conversationsModel.all.prefix(100)),
+            messagesByConversation: trimmedMessages,
+            simCards: connectionModel.simCards,
+            drafts: draftsModel.draftsByConversation,
+            pinnedConversationIDs: conversationsModel.pinnedIDs,
+            unreadOverlayIDs: conversationsModel.unreadOverlayIDs,
+            lastSelectedConversationID: selectedConversationID
+        )
     }
 
     func applyPairingPhase(_ phase: PairingPhase) {

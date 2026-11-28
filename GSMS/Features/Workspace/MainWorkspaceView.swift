@@ -4,7 +4,6 @@ import SwiftUI
 struct MainWorkspaceView: View {
     @Bindable var store: ChatStore
     @State private var showSignOutConfirmation = false
-    @State private var showNewConversationNotice = false
 
     var body: some View {
         NavigationSplitView {
@@ -19,11 +18,11 @@ struct MainWorkspaceView: View {
         .toolbar {
             ToolbarItemGroup {
                 Button {
-                    showNewConversationNotice = true
+                    store.isPresentingNewConversation = true
                 } label: {
                     Label("New Message", systemImage: "square.and.pencil")
                 }
-                .help("New Message")
+                .help("New Message (⌘N)")
 
                 Button {
                     Task { await store.refreshConversations() }
@@ -56,10 +55,8 @@ struct MainWorkspaceView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("New Conversation", isPresented: $showNewConversationNotice) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("The New Conversation composer sheet will be wired in Task 10.")
+        .sheet(isPresented: $store.isPresentingNewConversation) {
+            NewConversationSheet(store: store)
         }
     }
 

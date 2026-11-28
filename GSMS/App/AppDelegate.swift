@@ -1,0 +1,111 @@
+import AppKit
+import Foundation
+import GSMSDomain
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    weak var store: ChatStore?
+    private weak var mainWindow: NSWindow?
+    private var isExplicitQuit = false
+
+    private var isTestHost: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    func registerMainWindow(_ window: NSWindow?) {
+        guard !isTestHost, let window else { return }
+        guard window.sheetParent == nil, !(window is NSPanel) else { return }
+        if mainWindow !== window {
+            mainWindow = window
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            store?.windowVisibilityChanged(window.isVisible)
+        }
+    }
+
+    func showMainWindow() {
+        let window = mainWindow ?? NSApp.windows.first {
+            $0.canBecomeMain && $0.sheetParent == nil && !($0 is NSPanel)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        store?.windowVisibilityChanged(true)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !isExplicitQuit, !isTestHost, sender === mainWindow else {
+            return true
+        }
+        sender.orderOut(nil)
+        store?.windowVisibilityChanged(false)
+        return false
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        store?.windowVisibilityChanged(true)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        store?.windowVisibilityChanged(false)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        store?.windowVisibilityChanged(true)
+    }
+
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        showMainWindow()
+        return true
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard let store, case .paired = store.pairingPhase else { return nil }
+        let items = DockBadgeCoordinator.buildDockMenuModel(
+            from: store.conversationsModel.all,
+            unreadOverlayIDs: store.conversationsModel.unreadOverlayIDs
+        )
+        return DockBadgeCoordinator.makeDockMenu(
+            items: items,
+            onSelectConversation: { [weak self, weak store] id in
+                self?.showMainWindow()
+                Task { await store?.selectConversation(id) }
+            },
+            onMarkAllRead: { [weak store] in
+                Task { await store?.markAllConversationsRead() }
+            },
+            onNewConversation: { [weak self, weak store] in
+                self?.showMainWindow()
+                store?.isPresentingNewConversation = true
+            }
+        )
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        isExplicitQuit = true
+        guard !isTestHost, let store else {
+            return .terminateNow
+        }
+
+        Task { @MainActor in
+            var replied = false
+            let replyOnce: () -> Void = {
+                guard !replied else { return }
+                replied = true
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                replyOnce()
+            }
+            await store.flushBeforeTermination()
+            replyOnce()
+        }
+        return .terminateLater
+    }
+}
