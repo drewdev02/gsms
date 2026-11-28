@@ -29,17 +29,23 @@ public struct MacContactsResolver: ContactsResolving {
     }
 
     public func fetchContacts() async -> [Contact] {
+        let loader = contactLoader
         switch authorizationStatusProvider() {
         case .authorized:
-            return contactLoader()
+            return await Task.detached(priority: .utility) { loader() }.value
         case .notDetermined:
             guard await accessRequester() else { return [] }
-            return contactLoader()
+            return await Task.detached(priority: .utility) { loader() }.value
         case .denied, .restricted:
             return []
         @unknown default:
             return []
         }
+    }
+
+    public static func deduplicate(_ contacts: [Contact]) -> [Contact] {
+        var seenIDs: Set<String> = []
+        return contacts.filter { seenIDs.insert($0.id).inserted }
     }
 
     public static func merge(gmContacts: [Contact], macContacts: [Contact]) -> [Contact] {
@@ -107,6 +113,6 @@ public struct MacContactsResolver: ContactsResolving {
                 )
             }
         }
-        return collected
+        return deduplicate(collected)
     }
 }

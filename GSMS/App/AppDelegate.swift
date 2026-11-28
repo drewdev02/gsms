@@ -73,14 +73,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         syncFocusState()
     }
 
+    static func shouldHideOnClose(
+        isExplicitQuit: Bool,
+        isTestHost: Bool,
+        isMainWindow: Bool,
+        hideWindowOnClose: Bool
+    ) -> Bool {
+        !isExplicitQuit && !isTestHost && isMainWindow && hideWindowOnClose
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard !isExplicitQuit, !isTestHost, sender === mainWindow,
-              store?.preferences.hideWindowOnClose ?? true else {
-            store?.windowVisibilityChanged(false)
+        let shouldHide = Self.shouldHideOnClose(
+            isExplicitQuit: isExplicitQuit,
+            isTestHost: isTestHost,
+            isMainWindow: sender === mainWindow,
+            hideWindowOnClose: store?.preferences.hideWindowOnClose ?? true
+        )
+        store?.windowVisibilityChanged(false)
+        guard shouldHide else {
             return true
         }
         sender.orderOut(nil)
-        store?.windowVisibilityChanged(false)
         return false
     }
 

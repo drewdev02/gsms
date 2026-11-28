@@ -68,4 +68,26 @@ struct MacContactsResolverTests {
         #expect(!recorder.requested)
         #expect(!recorder.enumerated)
     }
+
+    @Test func deduplicatesSameContactDuplicatePhoneIDsCleanly() {
+        let duplicateA = Contact(
+            id: "cn-1-+15551234567",
+            name: "Alex",
+            phoneNumber: "+15551234567"
+        )
+        let duplicateB = Contact(
+            id: "cn-1-+15551234567",
+            name: "Alex",
+            phoneNumber: "+15551234567"
+        )
+        let distinct = Contact(
+            id: "cn-1-+15559990000",
+            name: "Alex",
+            phoneNumber: "+15559990000"
+        )
+
+        let deduped = MacContactsResolver.deduplicate([duplicateA, duplicateB, distinct])
+        #expect(deduped.count == 2)
+        #expect(Set(deduped.map(\.id)).count == 2)
+    }
 }

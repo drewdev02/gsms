@@ -39,12 +39,7 @@ extension LibGMBackend {
                 cursor: protoCursor
             )
             let mapped = response.messages.map(LibGMEventMapper.mapMessage)
-            let nextCursor: MessageCursor? = response.hasCursor
-                ? MessageCursor(
-                    lastItemID: response.cursor.lastItemID,
-                    lastItemTimestamp: response.cursor.lastItemTimestamp
-                )
-                : nil
+            let nextCursor = Self.nextCursor(from: response, mappedCount: mapped.count)
             return MessagesPage(messages: mapped, nextCursor: nextCursor)
         } catch {
             let safe = Redaction.scrub(error.localizedDescription)
@@ -185,6 +180,13 @@ extension LibGMBackend {
             throw PairingFailure.transport("Phone did not return a conversation for the selected recipient.")
         }
         return LibGMEventMapper.mapConversation(response.conversation)
+    }
+
+    static func nextCursor(from response: Client_ListMessagesResponse, mappedCount: Int) -> MessageCursor? {
+        guard mappedCount > 0, response.hasCursor else { return nil }
+        let id = response.cursor.lastItemID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return nil }
+        return MessageCursor(lastItemID: id, lastItemTimestamp: response.cursor.lastItemTimestamp)
     }
 
     static func protoFolder(for folder: ConversationFolder) -> Client_ListConversationsRequest.Folder {

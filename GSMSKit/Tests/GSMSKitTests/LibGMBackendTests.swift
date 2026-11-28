@@ -55,4 +55,23 @@ struct LibGMBackendTests {
             try LibGMBackend.validateSendResponse(errResp)
         }
     }
+
+    @Test func nextCursorReturnsNilForEmptyCursorOrEmptyMessages() {
+        var cursor = Client_Cursor()
+        cursor.lastItemID = ""
+        cursor.lastItemTimestamp = 123
+        var respWithEmptyCursor = Client_ListMessagesResponse()
+        respWithEmptyCursor.cursor = cursor
+        #expect(LibGMBackend.nextCursor(from: respWithEmptyCursor, mappedCount: 10) == nil)
+
+        var validCursor = Client_Cursor()
+        validCursor.lastItemID = "cur-1"
+        validCursor.lastItemTimestamp = 456
+        var respWithZeroMessages = Client_ListMessagesResponse()
+        respWithZeroMessages.cursor = validCursor
+        #expect(LibGMBackend.nextCursor(from: respWithZeroMessages, mappedCount: 0) == nil)
+
+        let valid = LibGMBackend.nextCursor(from: respWithZeroMessages, mappedCount: 15)
+        #expect(valid?.lastItemID == "cur-1")
+    }
 }

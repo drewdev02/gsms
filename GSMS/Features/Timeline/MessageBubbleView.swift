@@ -2,6 +2,27 @@ import AppKit
 import GSMSDomain
 import SwiftUI
 
+enum MessageQuotePlaceholder {
+    struct Display: Equatable {
+        let author: String
+        let preview: String
+    }
+
+    static func resolve(quotedMessage: Message?, replyToMessageID: String?) -> Display? {
+        if let quotedMessage {
+            return Display(
+                author: quotedMessage.isOutgoing ? "You" : quotedMessage.senderName,
+                preview: quotedMessage.body
+            )
+        }
+        guard let replyToMessageID,
+              !replyToMessageID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return Display(author: "Quoted message", preview: "Load earlier messages to view")
+    }
+}
+
 struct MessageBubbleView: View {
     @Bindable var store: ChatStore
     let item: TimelineMessageItem
@@ -110,8 +131,11 @@ struct MessageBubbleView: View {
                 )
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                if let quotedMessage {
-                    quotePreview(for: quotedMessage)
+                if let quoteDisplay = MessageQuotePlaceholder.resolve(
+                    quotedMessage: quotedMessage,
+                    replyToMessageID: message.replyToMessageID
+                ) {
+                    quotePreview(for: quoteDisplay, targetID: quotedMessage?.id)
                 }
 
                 ForEach(message.attachments) { attachment in
@@ -192,9 +216,13 @@ struct MessageBubbleView: View {
 }
 
 private extension MessageBubbleView {
-    func quotePreview(for quoted: Message) -> some View {
+    func quotePreview(for quote: MessageQuotePlaceholder.Display, targetID: MessageID?) -> some View {
         Button {
-            onJumpToQuoted?(quoted.id)
+            if let targetID {
+                onJumpToQuoted?(targetID)
+            } else {
+                Task { await store.loadMoreHistory(for: message.conversationID) }
+            }
         } label: {
             HStack(spacing: 6) {
                 Rectangle()
@@ -203,9 +231,9 @@ private extension MessageBubbleView {
                     .clipShape(Capsule())
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(quoted.isOutgoing ? "You" : quoted.senderName)
+                    Text(quote.author)
                         .font(.caption2.weight(.semibold))
-                    Text(quoted.body)
+                    Text(quote.preview)
                         .font(.caption2)
                         .lineLimit(1)
                         .opacity(0.85)

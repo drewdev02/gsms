@@ -1,6 +1,14 @@
 import GSMSDomain
 import SwiftUI
 
+enum NewConversationRecipientPolicy {
+    static func canAddManualNumber(_ query: String, existingIDs: Set<String>) -> Bool {
+        let key = PhoneNormalization.matchingKey(query)
+        guard key.count >= 5 else { return false }
+        return !existingIDs.contains(key)
+    }
+}
+
 private struct RecipientChip: Identifiable, Equatable {
     let id: String
     let displayName: String
@@ -41,9 +49,10 @@ struct NewConversationSheet: View {
     }
 
     private var canAddManualNumber: Bool {
-        let key = PhoneNormalization.matchingKey(trimmedQuery)
-        guard key.count >= 7 else { return false }
-        return !recipients.contains { $0.id == key }
+        NewConversationRecipientPolicy.canAddManualNumber(
+            trimmedQuery,
+            existingIDs: Set(recipients.map(\.id))
+        )
     }
 
     private var canStartConversation: Bool {
