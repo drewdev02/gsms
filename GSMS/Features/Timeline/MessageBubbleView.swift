@@ -11,12 +11,18 @@ struct MessageBubbleView: View {
     let onRetry: () -> Void
     let onJumpToQuoted: ((MessageID) -> Void)?
 
-    private var message: Message { item.message }
+    @State fileprivate var isHovering = false
+    @State fileprivate var showReactionPicker = false
+    @State fileprivate var showForwardSheet = false
+    @State fileprivate var showDeleteConfirmation = false
+
+    fileprivate var message: Message { item.message }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if message.isOutgoing {
                 Spacer(minLength: 80)
+                hoverReactButton
             }
 
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 3) {
@@ -29,6 +35,15 @@ struct MessageBubbleView: View {
 
                 bubbleSurface
 
+                if !message.isTombstone, !message.reactions.isEmpty {
+                    ReactionPillsView(
+                        reactions: message.reactions,
+                        myParticipantID: myParticipantID
+                    ) { emoji in
+                        Task { await store.toggleReaction(emoji, on: message) }
+                    }
+                }
+
                 if shouldShowFooter {
                     footerRow
                 }
@@ -36,10 +51,49 @@ struct MessageBubbleView: View {
             .frame(maxWidth: 480, alignment: message.isOutgoing ? .trailing : .leading)
 
             if !message.isOutgoing {
+                hoverReactButton
                 Spacer(minLength: 80)
             }
         }
         .padding(.top, item.isFirstInCluster ? 10 : 3)
+        .onHover { isHovering = $0 }
+        .sheet(isPresented: $showForwardSheet) {
+            ForwardMessageSheet(store: store, message: message)
+        }
+        .confirmationDialog(
+            "Delete this message?",
+            isPresented: $showDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                Task { await store.deleteMessage(message) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private var hoverReactButton: some View {
+        if !message.isTombstone {
+            Button {
+                showReactionPicker = true
+            } label: {
+                Image(systemName: "face.smiling")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(5)
+                    .background(Circle().fill(Color.secondary.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .opacity(isHovering || showReactionPicker ? 1 : 0)
+            .help("Add Reaction")
+            .popover(isPresented: $showReactionPicker, arrowEdge: .top) {
+                ReactionPickerPopover { emoji in
+                    showReactionPicker = false
+                    Task { await store.toggleReaction(emoji, on: message) }
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -76,6 +130,13 @@ struct MessageBubbleView: View {
                         .multilineTextAlignment(.leading)
                         .textSelection(.enabled)
                 }
+
+                if let previewURL = LinkMetadataStore.extractFirstHTTPSURL(
+                    from: message.body,
+                    enabled: store.preferences.showLinkPreviews
+                ) {
+                    LinkPreviewCardView(url: previewURL, isOutgoing: message.isOutgoing)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -84,16 +145,30 @@ struct MessageBubbleView: View {
                 bubbleShape.strokeBorder(borderColor, lineWidth: borderWidth)
             )
             .contextMenu {
-                Button {
-                    copyBodyToPasteboard()
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
+                if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button {
+                        copyBodyToPasteboard()
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
                 }
 
                 Button {
                     onReply()
                 } label: {
                     Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
+
+                Button {
+                    showReactionPicker = true
+                } label: {
+                    Label("React…", systemImage: "face.smiling")
+                }
+
+                Button {
+                    showForwardSheet = true
+                } label: {
+                    Label("Forward…", systemImage: "arrowshape.turn.up.forward")
                 }
 
                 if message.status == .failed {
@@ -103,11 +178,21 @@ struct MessageBubbleView: View {
                         Label("Retry Send", systemImage: "arrow.clockwise")
                     }
                 }
+
+                Divider()
+
+                Button(role: .destructive) {
+                    showDeleteConfirmation = true
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
             }
         }
     }
+}
 
-    private func quotePreview(for quoted: Message) -> some View {
+private extension MessageBubbleView {
+    func quotePreview(for quoted: Message) -> some View {
         Button {
             onJumpToQuoted?(quoted.id)
         } label: {
@@ -138,7 +223,7 @@ struct MessageBubbleView: View {
         .buttonStyle(.plain)
     }
 
-    private var footerRow: some View {
+    var footerRow: some View {
         HStack(spacing: 6) {
             if message.status == .failed {
                 Image(systemName: "exclamationmark.circle.fill")
@@ -166,11 +251,11 @@ struct MessageBubbleView: View {
         .padding(.horizontal, 6)
     }
 
-    private var shouldShowFooter: Bool {
+    var shouldShowFooter: Bool {
         item.isLastInCluster || message.status == .sending || message.status == .failed
     }
 
-    private var outgoingStatusText: String? {
+    var outgoingStatusText: String? {
         switch message.status {
         case .sending:
             return "Sending…"
@@ -185,7 +270,7 @@ struct MessageBubbleView: View {
         }
     }
 
-    private var bubbleShape: UnevenRoundedRectangle {
+    var bubbleShape: UnevenRoundedRectangle {
         let large: CGFloat = 16
         let small: CGFloat = 5
         let tailBottom: CGFloat = item.isLastInCluster ? small : large
@@ -207,7 +292,7 @@ struct MessageBubbleView: View {
         )
     }
 
-    private var bubbleBackgroundColor: Color {
+    var bubbleBackgroundColor: Color {
         if message.isOutgoing {
             if message.status == .failed {
                 return Color.red.opacity(0.82)
@@ -219,18 +304,24 @@ struct MessageBubbleView: View {
         return Color(nsColor: .controlBackgroundColor)
     }
 
-    private var borderColor: Color {
+    var borderColor: Color {
         if message.status == .failed {
             return Color.red
         }
         return message.isOutgoing ? Color.clear : Color.secondary.opacity(0.22)
     }
 
-    private var borderWidth: CGFloat {
+    var borderWidth: CGFloat {
         (message.status == .failed || !message.isOutgoing) ? 0.75 : 0
     }
 
-    private func copyBodyToPasteboard() {
+    var myParticipantID: String {
+        store.conversationsModel.all
+            .first { $0.id == message.conversationID }?
+            .defaultOutgoingParticipantID ?? "me-1"
+    }
+
+    func copyBodyToPasteboard() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(message.body, forType: .string)
     }
