@@ -57,16 +57,67 @@ extension LibGMBackend {
         let client = try await ensureClient()
         let options = Self.makeSendOptions(from: request)
         do {
-            let response = try await client.sendMessage(
-                conversationID: request.conversationID.rawValue,
-                text: request.text,
-                options: options
-            )
+            let response: Client_SendMessageResponse
+            if request.attachments.isEmpty {
+                response = try await client.sendMessage(
+                    conversationID: request.conversationID.rawValue,
+                    text: request.text,
+                    options: options
+                )
+            } else {
+                var infos: [Conversations_MessageInfo] = []
+                for attachment in request.attachments {
+                    let uploaded = try await client.uploadMedia(
+                        data: attachment.data,
+                        fileName: attachment.fileName,
+                        mimeType: attachment.mimeType
+                    )
+                    var mediaInfo = Conversations_MessageInfo()
+                    mediaInfo.mediaContent = uploaded
+                    infos.append(mediaInfo)
+                }
+                let trimmedText = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedText.isEmpty {
+                    var textInfo = Conversations_MessageInfo()
+                    textInfo.messageContent.content = request.text
+                    infos.append(textInfo)
+                }
+                let rawRequest = Self.makeRawSendRequest(
+                    conversationID: request.conversationID.rawValue,
+                    messageInfo: infos,
+                    options: options
+                )
+                response = try await client.sendMessage(rawRequest)
+            }
             try Self.validateSendResponse(response)
         } catch {
             let safe = Redaction.scrub(error.localizedDescription)
             libGMLog.error("sendMessage failed: \(safe, privacy: .public)")
             throw error
+        }
+    }
+
+    public func downloadMedia(mediaID: String, decryptionKey: Data) async throws -> Data {
+        let client = try await ensureClient()
+        return try await client.downloadMedia(mediaID: mediaID, decryptionKey: decryptionKey)
+    }
+
+    public func requestFullSizeImage(messageID: String, actionMessageID: String) async throws {
+        let client = try await ensureClient()
+        _ = try await client.getFullSizeImage(messageID: messageID, actionMessageID: actionMessageID)
+    }
+
+    public func sendReaction(messageID: MessageID, emoji: String, action: ReactionAction) async throws {
+        let client = try await ensureClient()
+        let protoAction: Client_SendReactionRequest.Action = (action == .add) ? .add : .remove
+        try await client.sendReaction(messageID: messageID.rawValue, emoji: emoji, action: protoAction)
+    }
+
+    public func deleteMessage(messageID: MessageID) async throws {
+        let client = try await ensureClient()
+        let deleted = try await client.deleteMessage(messageID: messageID.rawValue)
+        guard deleted else {
+            throw PairingFailure.transport("Phone declined message deletion.")
         }
     }
 
@@ -158,6 +209,35 @@ extension LibGMBackend {
             forceRCS: request.forceRCS,
             replyToMessageID: request.replyToMessageID
         )
+    }
+
+    static func makeRawSendRequest(
+        conversationID: String,
+        messageInfo: [Conversations_MessageInfo],
+        options: GMSendMessageOptions
+    ) -> Client_SendMessageRequest {
+        let tempID = (options.temporaryID ?? UUID().uuidString).lowercased()
+        var payload = Client_MessagePayload()
+        payload.tmpID = tempID
+        payload.tmpID2 = tempID
+        payload.conversationID = conversationID
+        payload.participantID = options.participantID
+        payload.messageInfo = messageInfo
+
+        var request = Client_SendMessageRequest()
+        request.conversationID = conversationID
+        request.messagePayload = payload
+        request.tmpID = tempID
+        request.forceRcs = options.forceRCS
+        if let sim = options.simPayload {
+            request.simpayload = sim
+        }
+        if let replyID = options.replyToMessageID {
+            var reply = Client_ReplyPayload()
+            reply.messageID = replyID
+            request.reply = reply
+        }
+        return request
     }
 
     static func validateSendResponse(_ response: Client_SendMessageResponse) throws {

@@ -293,4 +293,10 @@ final class LibGMTests: XCTestCase {
         XCTAssertTrue(GMConstants.userAgent.contains("Chrome/152.0.0.0"))
         XCTAssertTrue(GMConstants.secCHUA.contains("152"))
     }
+
+    func testMediaTypesMapAudioMP4AndM4AToAudioMP4() {
+        XCTAssertEqual(MediaTypes.formatFor(mimeType: "audio/mp4"), .audioMp4)
+        XCTAssertEqual(MediaTypes.formatFor(mimeType: "audio/m4a"), .audioMp4)
+        XCTAssertEqual(MediaTypes.extensionFor(format: .audioMp4), "m4a")
+    }
 }

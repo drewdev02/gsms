@@ -107,11 +107,16 @@ public enum LibGMEventMapper {
     }
 
     public static func mapMessage(_ msg: Conversations_Message) -> Message {
+        let attachments = extractAttachments(from: msg)
+        let reactions = extractReactions(from: msg)
         let body = extractBody(from: msg)
         let statusType = msg.messageStatus.status
         let raw = statusType.rawValue
         let isOutgoing = raw >= 1 && raw < 100
-        let isTombstone = (raw >= 200 && raw < 300) || statusType == .messageDeleted
+        let isTombstone = (raw >= 200 && raw < 300)
+            || statusType == .messageDeleted
+            || statusType == .outgoingDeleted
+            || statusType == .incomingDeleted
         let seconds = TimeInterval(msg.timestamp) / 1_000_000
         let sentAt = msg.timestamp > 0 ? Date(timeIntervalSince1970: seconds) : Date()
         let sender = resolveSenderName(for: msg)
@@ -131,7 +136,9 @@ public enum LibGMEventMapper {
             status: mapStatus(statusType),
             replyToMessageID: replyID,
             isTombstone: isTombstone,
-            failureReason: statusType.sendFailureDescription
+            failureReason: statusType.sendFailureDescription,
+            attachments: attachments,
+            reactions: reactions
         )
     }
 
@@ -180,14 +187,7 @@ public enum LibGMEventMapper {
             guard case .messageContent(let content) = info.data else { return nil }
             return content.content.isEmpty ? nil : content.content
         }
-        if !textParts.isEmpty {
-            return textParts.joined(separator: "\n")
-        }
-        let mediaLabels = msg.messageInfo.compactMap { info -> String? in
-            guard case .mediaContent(let media) = info.data else { return nil }
-            return media.mediaName.isEmpty ? "[Attachment]" : "[\(media.mediaName)]"
-        }
-        return mediaLabels.joined(separator: "\n")
+        return textParts.joined(separator: "\n")
     }
 
     private static func resolveSenderName(for msg: Conversations_Message) -> String {
@@ -224,5 +224,109 @@ public enum LibGMEventMapper {
         default:
             return .delivered
         }
+    }
+}
+
+private extension LibGMEventMapper {
+    static func extractAttachments(from msg: Conversations_Message) -> [Attachment] {
+        msg.messageInfo.enumerated().compactMap { idx, info in
+            guard case .mediaContent(let media) = info.data else { return nil }
+            let actionID = (info.hasActionMessageID && !info.actionMessageID.isEmpty)
+                ? info.actionMessageID
+                : nil
+            let attID = !media.mediaID.isEmpty
+                ? media.mediaID
+                : (!media.thumbnailMediaID.isEmpty ? media.thumbnailMediaID : "\(msg.messageID)-\(idx)")
+            let kind = mediaKind(for: media.format, mimeType: media.mimeType)
+            let name = media.mediaName.isEmpty ? "attachment" : media.mediaName
+            let mime = media.mimeType.isEmpty ? "application/octet-stream" : media.mimeType
+
+            return Attachment(
+                id: attID,
+                actionMessageID: actionID,
+                kind: kind,
+                fileName: name,
+                mimeType: mime,
+                byteSize: media.size > 0 ? media.size : nil,
+                width: media.hasDimensions && media.dimensions.width > 0 ? Int(media.dimensions.width) : nil,
+                height: media.hasDimensions && media.dimensions.height > 0 ? Int(media.dimensions.height) : nil,
+                source: mapMediaSource(media.incomingSource),
+                thumbnailSource: mapThumbnailSource(from: media)
+            )
+        }
+    }
+
+    static func mapMediaSource(_ incoming: GMIncomingMediaSource) -> MediaLoadSource {
+        switch incoming {
+        case .inline(let data):
+            return .inline(data)
+        case .full(let mediaID, let key):
+            return .remote(mediaID: mediaID, decryptionKey: key, needsFullSizeRequest: false)
+        case .thumbnail(let mediaID, let key, let needsFullSize):
+            return .remote(mediaID: mediaID, decryptionKey: key, needsFullSizeRequest: needsFullSize)
+        case .unavailable:
+            return .unavailable
+        }
+    }
+
+    static func mapThumbnailSource(from media: Conversations_MediaContent) -> MediaLoadSource? {
+        guard !media.thumbnailMediaID.isEmpty, !media.thumbnailDecryptionKey.isEmpty else {
+            return nil
+        }
+        return .remote(
+            mediaID: media.thumbnailMediaID,
+            decryptionKey: media.thumbnailDecryptionKey,
+            needsFullSizeRequest: false
+        )
+    }
+
+    static func mediaKind(for format: Conversations_MediaFormats, mimeType: String) -> MediaKind {
+        let lowerMime = mimeType.lowercased()
+        if lowerMime.hasPrefix("image/") { return .image }
+        if lowerMime.hasPrefix("video/") { return .video }
+        if lowerMime.hasPrefix("audio/") { return .audio }
+        if lowerMime == "application/pdf" || lowerMime.hasPrefix("text/") { return .document }
+
+        switch format {
+        case .imageJpeg, .imageJpg, .imagePng, .imageGif, .imageXMsBmp, .imageUnspecified:
+            return .image
+        case .videoMp4, .video3Gpp, .videoWebm, .videoUnspecified:
+            return .video
+        case .audioAac, .audioAmr, .audioMp3, .audioMpeg, .audioOgg, .audioMp4, .audioUnspecified:
+            return .audio
+        case .appPdf, .appTxt, .textVcard:
+            return .document
+        default:
+            return .other
+        }
+    }
+
+    static func extractReactions(from msg: Conversations_Message) -> [MessageReaction] {
+        msg.reactions.compactMap { entry -> MessageReaction? in
+            let emoji = emojiString(from: entry.data)
+            guard !emoji.isEmpty, !entry.participantIds.isEmpty else { return nil }
+            return MessageReaction(emoji: emoji, participantIDs: entry.participantIds)
+        }
+    }
+
+    private static let emojiByType: [Conversations_EmojiType: String] = [
+        .like: "👍",
+        .love: "❤️",
+        .redHeart: "❤️",
+        .laugh: "😂",
+        .surprised: "😮",
+        .sad: "😢",
+        .angry: "😡",
+        .poutingFace: "😡",
+        .dislike: "👎",
+        .questioning: "🤔",
+        .cryingFace: "😭",
+    ]
+
+    static func emojiString(from data: Conversations_ReactionData) -> String {
+        if !data.unicode.isEmpty {
+            return data.unicode
+        }
+        return emojiByType[data.type] ?? ""
     }
 }

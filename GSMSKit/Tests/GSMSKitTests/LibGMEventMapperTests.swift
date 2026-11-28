@@ -212,5 +212,51 @@ struct LibGMEventMapperTests {
         deletedMsg.conversationID = "c-1"
         deletedMsg.messageStatus.status = .messageDeleted
         #expect(LibGMEventMapper.mapMessage(deletedMsg).isTombstone)
+
+        var outDel = deletedMsg
+        outDel.messageStatus.status = .outgoingDeleted
+        #expect(LibGMEventMapper.mapMessage(outDel).isTombstone)
+
+        var inDel = deletedMsg
+        inDel.messageStatus.status = .incomingDeleted
+        #expect(LibGMEventMapper.mapMessage(inDel).isTombstone)
+    }
+
+    @Test func mapsMediaAttachmentsAndReactions() {
+        var protoMsg = Conversations_Message()
+        protoMsg.messageID = "m-media-1"
+        protoMsg.conversationID = "conv-1"
+        protoMsg.messageStatus.status = .incomingComplete
+
+        var info = Conversations_MessageInfo()
+        info.actionMessageID = "act-9"
+        info.mediaContent.format = .imageJpeg
+        info.mediaContent.mediaID = "media-1"
+        info.mediaContent.mediaName = "sunset.jpg"
+        info.mediaContent.mimeType = "image/jpeg"
+        info.mediaContent.size = 4096
+        info.mediaContent.dimensions.width = 1600
+        info.mediaContent.dimensions.height = 900
+        info.mediaContent.decryptionKey = Data(repeating: 0x01, count: 32)
+        info.mediaContent.thumbnailMediaID = "thumb-1"
+        info.mediaContent.thumbnailDecryptionKey = Data(repeating: 0x02, count: 32)
+        protoMsg.messageInfo = [info]
+
+        var likeEntry = Conversations_ReactionEntry()
+        likeEntry.data.type = .like
+        likeEntry.participantIds = ["p-alex"]
+        var customEntry = Conversations_ReactionEntry()
+        customEntry.data.type = .custom
+        customEntry.data.unicode = "🔥"
+        customEntry.participantIds = ["me-1", "p-maya"]
+        protoMsg.reactions = [likeEntry, customEntry]
+
+        let mapped = LibGMEventMapper.mapMessage(protoMsg)
+        #expect(mapped.attachments.count == 1)
+        #expect(mapped.attachments.first?.kind == .image)
+        #expect(mapped.attachments.first?.width == 1600)
+        #expect(mapped.attachments.first?.actionMessageID == "act-9")
+        #expect(mapped.reactions.map(\.emoji) == ["👍", "🔥"])
+        #expect(mapped.reactions.last?.count == 2)
     }
 }

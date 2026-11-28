@@ -502,6 +502,8 @@ public enum MediaTypes {
         // Audio
         "audio/aac": MediaType(fileExtension: "aac", format: .audioAac),
         "audio/amr": MediaType(fileExtension: "amr", format: .audioAmr),
+        "audio/mp4": MediaType(fileExtension: "m4a", format: .audioMp4),
+        "audio/m4a": MediaType(fileExtension: "m4a", format: .audioMp4),
         "audio/mp3": MediaType(fileExtension: "mp3", format: .audioMp3),
         "audio/mpeg": MediaType(fileExtension: "mpeg", format: .audioMpeg),
         "audio/ogg": MediaType(fileExtension: "ogg", format: .audioOgg),

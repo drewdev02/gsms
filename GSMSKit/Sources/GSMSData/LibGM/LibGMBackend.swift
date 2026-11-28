@@ -21,7 +21,7 @@ public enum SendMessageError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
+public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend, MediaBackend {
     public nonisolated let events: AsyncStream<ChatEvent>
     private let continuation: AsyncStream<ChatEvent>.Continuation
     private let store: KeychainAuthDataStore
