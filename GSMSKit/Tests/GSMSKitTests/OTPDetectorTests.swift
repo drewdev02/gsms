@@ -19,9 +19,13 @@ struct OTPDetectorTests {
 
         let smsPin = OTPDetector.detect(in: "Tu clave temporal SMS es 4729")
         #expect(smsPin?.code == "4729")
+
+        let shortPrompt = OTPDetector.detect(in: "Your code is 482910")
+        #expect(shortPrompt?.code == "482910")
     }
 
     @Test func rejectsPhoneNumbersPricesDatesTimesAndLongOrderIDs() {
+        #expect(OTPDetector.detect(in: "Zip code 90210") == nil)
         #expect(OTPDetector.detect(in: "+1 (555) 123-4567") == nil)
         #expect(OTPDetector.detect(in: "Call us at 555-123-4567") == nil)
         #expect(OTPDetector.detect(in: "Total paid: $1299.00 on 2026-11-27") == nil)

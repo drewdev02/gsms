@@ -23,6 +23,8 @@ final class ChatStore {
     private(set) var isSyncing = false
     private(set) var isWindowVisible = true
     private(set) var isFrontmostKey = true
+    private(set) var latestOTP: OTPDetection?
+    private(set) var otpBannerVisible = false
     var isPresentingNewConversation = false
 
     var connectionHealth: ConnectionHealth { connectionModel.health }
@@ -40,7 +42,10 @@ final class ChatStore {
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private let sessionRenewer: (any SessionRenewing)?
     @ObservationIgnored let snapshotStore: LaunchSnapshotStore?
+    @ObservationIgnored let mediaCacheStore: MediaCacheStore?
     @ObservationIgnored let contactsResolver: (any ContactsResolving)?
+    @ObservationIgnored let preferences: AppPreferences
+    @ObservationIgnored let pasteboard: any PasteboardWriting
     @ObservationIgnored var notifier: (any NotificationDelivering)?
     @ObservationIgnored var onIncomingNotification: (@MainActor (Message) -> Void)?
 
@@ -48,6 +53,7 @@ final class ChatStore {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
     @ObservationIgnored var renewalTask: Task<Void, Never>?
+    @ObservationIgnored var otpClearTask: Task<Void, Never>?
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var hasCompletedInitialSync = false
     @ObservationIgnored private var didAttemptSilentRenewal = false
@@ -58,14 +64,20 @@ final class ChatStore {
         browser: any SignInBrowser = WebViewSignIn(),
         sessionRenewer: (any SessionRenewing)? = nil,
         snapshotStore: LaunchSnapshotStore? = nil,
+        mediaCacheStore: MediaCacheStore? = nil,
         contactsResolver: (any ContactsResolving)? = nil,
+        preferences: AppPreferences? = nil,
+        pasteboard: (any PasteboardWriting)? = nil,
         notifier: (any NotificationDelivering)? = nil,
         onIncomingNotification: (@MainActor (Message) -> Void)? = nil
     ) {
         self.backend = backend
         self.sessionRenewer = sessionRenewer ?? (browser as? any SessionRenewing)
         self.snapshotStore = snapshotStore
+        self.mediaCacheStore = mediaCacheStore ?? (snapshotStore != nil ? MediaCacheStore() : nil)
         self.contactsResolver = contactsResolver
+        self.preferences = preferences ?? Self.makeDefaultPreferences()
+        self.pasteboard = pasteboard ?? SystemPasteboardWriter()
         self.notifier = notifier
         self.onIncomingNotification = onIncomingNotification
         self.signInFlow = SignInFlow(browser: browser, backend: backend) { [weak self] phoneID in
@@ -157,6 +169,8 @@ final class ChatStore {
         conversationsModel.reset()
         timelineModel.reset()
         draftsModel.reset()
+        resetPhase2OnSignOut()
+        try? await mediaCacheStore?.clear()
         selectedConversationID = nil
         contacts = []
         hasCompletedInitialSync = false
@@ -236,20 +250,7 @@ final class ChatStore {
     }
 
     private func makeSnapshot() -> LaunchSnapshot {
-        let trimmedMessages = Dictionary(
-            uniqueKeysWithValues: timelineModel.messagesByConversation.map { key, msgs in
-                (key, Array(msgs.suffix(30)))
-            }
-        )
-        return LaunchSnapshot(
-            conversations: Array(conversationsModel.all.prefix(100)),
-            messagesByConversation: trimmedMessages,
-            simCards: connectionModel.simCards,
-            drafts: draftsModel.draftsByConversation,
-            pinnedConversationIDs: conversationsModel.pinnedIDs,
-            unreadOverlayIDs: conversationsModel.unreadOverlayIDs,
-            lastSelectedConversationID: selectedConversationID
-        )
+        buildLaunchSnapshot()
     }
 
     func applyPairingPhase(_ phase: PairingPhase) {
@@ -262,5 +263,10 @@ final class ChatStore {
 
     func updateContacts(_ newContacts: [Contact]) {
         contacts = newContacts
+    }
+
+    func setOTPBanner(detection: OTPDetection?, visible: Bool) {
+        latestOTP = detection
+        otpBannerVisible = visible
     }
 }

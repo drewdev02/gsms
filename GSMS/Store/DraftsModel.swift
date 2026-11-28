@@ -6,9 +6,25 @@ import Observation
 @Observable
 final class DraftsModel {
     private(set) var draftsByConversation: [ConversationID: Draft] = [:]
+    private(set) var attachmentsByConversation: [ConversationID: [OutgoingAttachment]] = [:]
 
     func draft(for conversationID: ConversationID) -> Draft {
         draftsByConversation[conversationID] ?? Draft(conversationID: conversationID, text: "")
+    }
+
+    func attachments(for conversationID: ConversationID) -> [OutgoingAttachment] {
+        attachmentsByConversation[conversationID] ?? []
+    }
+
+    func addAttachment(_ attachment: OutgoingAttachment, for conversationID: ConversationID) {
+        var current = attachmentsByConversation[conversationID] ?? []
+        guard current.count < 10 else { return }
+        current.append(attachment)
+        attachmentsByConversation[conversationID] = current
+    }
+
+    func removeAttachment(id: UUID, for conversationID: ConversationID) {
+        attachmentsByConversation[conversationID]?.removeAll { $0.id == id }
     }
 
     func hydrate(_ drafts: [ConversationID: Draft]) {
@@ -57,13 +73,16 @@ final class DraftsModel {
             selectedSIMNumber: current.selectedSIMNumber,
             updatedAt: Date()
         )
+        attachmentsByConversation.removeValue(forKey: conversationID)
     }
 
     func removeDraft(for conversationID: ConversationID) {
         draftsByConversation.removeValue(forKey: conversationID)
+        attachmentsByConversation.removeValue(forKey: conversationID)
     }
 
     func reset() {
         draftsByConversation.removeAll()
+        attachmentsByConversation.removeAll()
     }
 }

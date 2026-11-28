@@ -21,13 +21,12 @@ public enum OTPDetector {
     )
 
     private static let keywordAlternates = [
-        #"verification\s+code"#,
-        #"security\s+code"#,
+        #"(?:verification|security|login|auth(?:entication)?|confirmation|access|2fa|sms)\s+code"#,
+        #"(?:your|the)\s+(?:[a-z]+\s+)?code"#,
         #"one[-\s]+time\s+(?:code|pass(?:word|code))"#,
-        #"login\s+code"#,
-        #"auth(?:entication)?\s+code"#,
+        #"passcode"#,
         #"otp(?:\s+code)?"#,
-        #"c[oó]digo(?:\s+de\s+(?:verificaci[oó]n|seguridad|acceso|autenticaci[oó]n|uso\s+[uú]nico))?"#,
+        #"c[oó]digo(?:\s+de\s+(?:verificaci[oó]n|seguridad|acceso|confirmaci[oó]n|autenticaci[oó]n|uso\s+[uú]nico))?"#,
         #"clave(?:\s+temporal)?(?:\s+sms)?"#,
         #"pin(?:\s+de\s+(?:verificaci[oó]n|seguridad))?"#,
     ]

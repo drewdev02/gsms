@@ -74,6 +74,10 @@ private actor MockPairingBackend: MessagesBackend {
     func setConversationMuted(conversationID: ConversationID, isMuted: Bool) async throws {}
     func setConversationArchived(conversationID: ConversationID, archived: Bool) async throws {}
     func deleteConversation(conversationID: ConversationID) async throws {}
+    func downloadMedia(mediaID: String, decryptionKey: Data) async throws -> Data { Data() }
+    func requestFullSizeImage(messageID: String, actionMessageID: String) async throws {}
+    func sendReaction(messageID: MessageID, emoji: String, action: ReactionAction) async throws {}
+    func deleteMessage(messageID: MessageID) async throws {}
     func listContacts() async throws -> [Contact] { [] }
     func getOrCreateConversation(
         numbers: [String],

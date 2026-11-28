@@ -112,7 +112,7 @@ extension FakeBackend {
         let demo2ID = ConversationID(rawValue: "demo-2")
         let demo3ID = ConversationID(rawValue: "demo-3")
         return [
-            demo1ID: history,
+            demo1ID: enrichDemoHistoryWithMedia(history),
             demo2ID: [
                 Message(
                     id: MessageID(rawValue: "demo-2-m-1"),
@@ -138,5 +138,79 @@ extension FakeBackend {
                 ),
             ],
         ]
+    }
+
+    private static func enrichDemoHistoryWithMedia(_ history: [Message]) -> [Message] {
+        guard let last = history.last else { return history }
+        var copy = history
+        let demoPhoto = Attachment(
+            id: "demo-att-1",
+            kind: .image,
+            fileName: "coffee-spot.png",
+            mimeType: "image/png",
+            byteSize: Int64(demoPNGBytes.count),
+            width: 120,
+            height: 80,
+            source: .remote(
+                mediaID: "demo-att-1",
+                decryptionKey: Data(repeating: 0x05, count: 32),
+                needsFullSizeRequest: false
+            )
+        )
+        copy[copy.count - 1] = Message(
+            id: last.id,
+            conversationID: last.conversationID,
+            senderName: last.senderName,
+            participantID: last.participantID,
+            isOutgoing: last.isOutgoing,
+            body: last.body,
+            sentAt: last.sentAt,
+            status: last.status,
+            attachments: [demoPhoto],
+            reactions: [MessageReaction(emoji: "❤️", participantIDs: ["me-1"])]
+        )
+        return copy
+    }
+
+    static let demoPNGBytes: Data = {
+        let encoded = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0k"
+            + "AAAAEklEQVR42mP8z8BQz0AEwMhAAwAvAwX9M1jS9wAAAABJRU5ErkJggg=="
+        return Data(base64Encoded: encoded) ?? Data([0x89, 0x50, 0x4E, 0x47])
+    }()
+
+    static let demoMediaBlobs: [String: Data] = [
+        "demo-att-1": demoPNGBytes,
+    ]
+
+    static func updatedReactions(
+        _ existing: [MessageReaction],
+        emoji: String,
+        action: ReactionAction,
+        participantID: String
+    ) -> [MessageReaction] {
+        var result = existing
+        let idx = result.firstIndex { $0.emoji == emoji }
+        switch action {
+        case .add:
+            if let idx {
+                var ids = result[idx].participantIDs
+                if !ids.contains(participantID) {
+                    ids.append(participantID)
+                }
+                result[idx] = MessageReaction(emoji: emoji, participantIDs: ids)
+            } else {
+                result.append(MessageReaction(emoji: emoji, participantIDs: [participantID]))
+            }
+        case .remove:
+            if let idx {
+                let ids = result[idx].participantIDs.filter { $0 != participantID }
+                if ids.isEmpty {
+                    result.remove(at: idx)
+                } else {
+                    result[idx] = MessageReaction(emoji: emoji, participantIDs: ids)
+                }
+            }
+        }
+        return result
     }
 }

@@ -59,36 +59,19 @@ extension ChatStore {
     func sendCurrentDraft(forceRCS: Bool = false) async {
         guard let conversationID = selectedConversationID else { return }
         let draft = draftsModel.draft(for: conversationID)
+        let attachments = draftsModel.attachments(for: conversationID)
         let body = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return }
-
-        let tempID = UUID().uuidString.lowercased()
-        let conv = conversationsModel.all.first { $0.id == conversationID }
-        let participantID = conv?.defaultOutgoingParticipantID ?? ""
-        let defaultSIM = connectionModel.simCards.first(where: \.isDefault)?.simNumber
-        let simNumber = draft.selectedSIMNumber ?? conv?.simNumber ?? defaultSIM
+        guard !body.isEmpty || !attachments.isEmpty else { return }
 
         draftsModel.clearSentDraft(for: conversationID)
         notifyTypingIfNeeded(for: conversationID, isTyping: false)
-        timelineModel.beginOptimisticSend(
-            conversationID: conversationID,
+        await dispatchOutgoingMessage(
             text: body,
-            temporaryID: tempID,
-            participantID: participantID,
-            replyToMessageID: draft.replyToMessageID?.rawValue
+            attachments: attachments,
+            to: conversationID,
+            replyToMessageID: draft.replyToMessageID?.rawValue,
+            forceRCS: forceRCS
         )
-        scheduleSnapshotSave()
-
-        let request = SendMessageRequest(
-            conversationID: conversationID,
-            text: body,
-            temporaryID: tempID,
-            participantID: participantID,
-            simNumber: simNumber,
-            forceRCS: forceRCS,
-            replyToMessageID: draft.replyToMessageID?.rawValue
-        )
-        await dispatchSend(request)
     }
 
     func retryMessage(_ message: Message) async {
@@ -261,7 +244,7 @@ extension ChatStore {
         }
     }
 
-    private func dispatchSend(_ request: SendMessageRequest) async {
+    func dispatchSend(_ request: SendMessageRequest) async {
         do {
             try await backend.sendMessage(request)
         } catch {

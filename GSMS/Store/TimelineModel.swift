@@ -10,12 +10,25 @@ final class TimelineModel {
     private(set) var hasMoreHistory: [ConversationID: Bool] = [:]
     private(set) var loadingConversationIDs: Set<ConversationID> = []
     private(set) var typingParticipantByConversation: [ConversationID: String] = [:]
+    private(set) var attachmentURLsByKey: [String: URL] = [:]
 
     @ObservationIgnored private var typingExpiryTasks: [ConversationID: Task<Void, Never>] = [:]
     @ObservationIgnored private var typingGenerationByConversation: [ConversationID: UUID] = [:]
 
     func messages(for conversationID: ConversationID) -> [Message] {
         messagesByConversation[conversationID] ?? []
+    }
+
+    func cachedAttachmentURL(forKey key: String) -> URL? {
+        attachmentURLsByKey[key]
+    }
+
+    func setCachedAttachmentURL(_ url: URL, forKey key: String) {
+        attachmentURLsByKey[key] = url
+    }
+
+    func replaceMessages(_ messages: [Message], for conversationID: ConversationID) {
+        messagesByConversation[conversationID] = messages
     }
 
     func hasMore(for conversationID: ConversationID) -> Bool {
@@ -99,6 +112,7 @@ final class TimelineModel {
         temporaryID: String,
         participantID: String,
         replyToMessageID: String?,
+        attachments: [Attachment] = [],
         sentAt: Date = Date()
     ) -> Message {
         let pending = Message(
@@ -111,7 +125,8 @@ final class TimelineModel {
             body: text,
             sentAt: sentAt,
             status: .sending,
-            replyToMessageID: replyToMessageID
+            replyToMessageID: replyToMessageID,
+            attachments: attachments
         )
         var list = messagesByConversation[conversationID] ?? []
         list.append(pending)
@@ -218,6 +233,7 @@ final class TimelineModel {
         typingExpiryTasks.removeAll()
         typingGenerationByConversation.removeAll()
         typingParticipantByConversation.removeAll()
+        attachmentURLsByKey.removeAll()
         messagesByConversation.removeAll()
         cursors.removeAll()
         hasMoreHistory.removeAll()
@@ -245,5 +261,57 @@ final class TimelineModel {
         }
 
         return byID.values.sorted { $0.sentAt < $1.sentAt }
+    }
+}
+
+extension TimelineModel {
+    func applyReaction(
+        _ emoji: String,
+        action: ReactionAction,
+        participantID: String,
+        to messageID: MessageID,
+        in conversationID: ConversationID
+    ) {
+        var list = messages(for: conversationID)
+        guard let idx = list.firstIndex(where: { $0.id == messageID }) else {
+            return
+        }
+        let target = list[idx]
+        let updated = FakeBackend.updatedReactions(
+            target.reactions,
+            emoji: emoji,
+            action: action,
+            participantID: participantID
+        )
+        list[idx] = Message(
+            id: target.id,
+            temporaryID: target.temporaryID,
+            conversationID: target.conversationID,
+            senderName: target.senderName,
+            participantID: target.participantID,
+            isOutgoing: target.isOutgoing,
+            body: target.body,
+            sentAt: target.sentAt,
+            status: target.status,
+            replyToMessageID: target.replyToMessageID,
+            isTombstone: target.isTombstone,
+            failureReason: target.failureReason,
+            attachments: target.attachments,
+            reactions: updated
+        )
+        replaceMessages(list, for: conversationID)
+    }
+
+    func searchMatches(in conversationID: ConversationID, query: String) -> [MessageID] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return messages(for: conversationID).compactMap { msg in
+            guard !msg.isTombstone else { return nil }
+            if msg.body.localizedStandardContains(trimmed)
+                || msg.attachments.contains(where: { $0.fileName.localizedStandardContains(trimmed) }) {
+                return msg.id
+            }
+            return nil
+        }
     }
 }

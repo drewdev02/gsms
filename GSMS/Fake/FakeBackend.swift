@@ -1,6 +1,12 @@
 import Foundation
 import GSMSDomain
 
+struct RecordedReaction: Equatable, Sendable {
+    let messageID: MessageID
+    let emoji: String
+    let action: ReactionAction
+}
+
 actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
     nonisolated let events: AsyncStream<ChatEvent>
     private let continuation: AsyncStream<ChatEvent>.Continuation
@@ -10,11 +16,14 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
     private(set) var connectCallCount = 0
     private(set) var sentRequests: [SendMessageRequest] = []
     private(set) var markedReadIDs: [(ConversationID, MessageID)] = []
+    private(set) var recordedReactions: [RecordedReaction] = []
+    private(set) var deletedMessageIDs: [MessageID] = []
 
     private var storedConversations: [Conversation]
     private var storedMessages: [ConversationID: [Message]]
     private var storedContacts: [Contact]
     private var storedSIMs: [SIMInfo]
+    private var storedBlobs: [String: Data]
     private var failNextConnectError: Error?
     private var failNextSendError: Error?
 
@@ -27,6 +36,7 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
         self.storedMessages = Self.makeDemoMessages(longHistory: longHistory)
         self.storedContacts = Self.demoContacts
         self.storedSIMs = Self.demoSIMs
+        self.storedBlobs = Self.demoMediaBlobs
         var captured: AsyncStream<ChatEvent>.Continuation!
         self.events = AsyncStream { captured = $0 }
         self.continuation = captured
@@ -113,6 +123,7 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
             self.failNextSendError = nil
             throw failNextSendError
         }
+        let mappedAttachments = makeEchoedAttachments(from: request)
         let echoed = Message(
             id: MessageID(rawValue: "srv-\(request.temporaryID)"),
             temporaryID: request.temporaryID,
@@ -123,33 +134,58 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
             body: request.text,
             sentAt: Date(),
             status: .sent,
-            replyToMessageID: request.replyToMessageID
+            replyToMessageID: request.replyToMessageID,
+            attachments: mappedAttachments
         )
         var list = storedMessages[request.conversationID] ?? []
         list.append(echoed)
         storedMessages[request.conversationID] = list
-        if let idx = storedConversations.firstIndex(where: { $0.id == request.conversationID }) {
-            let conv = storedConversations[idx]
-            storedConversations[idx] = Conversation(
-                id: conv.id,
-                stableID: conv.stableID,
-                title: conv.title,
-                snippet: request.text,
-                lastMessageAt: echoed.sentAt,
-                unreadCount: 0,
-                isMuted: conv.isMuted,
-                isArchived: conv.isArchived,
-                isRCS: conv.isRCS,
-                isGroup: conv.isGroup,
-                avatarHexColor: conv.avatarHexColor,
-                defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
-                latestMessageID: echoed.id,
-                participants: conv.participants,
-                simNumber: conv.simNumber
-            )
-            continuation.yield(.conversation(storedConversations[idx]))
-        }
+        updateConversationSnippetAfterSend(for: request, echoed: echoed, attachments: mappedAttachments)
         continuation.yield(.message(echoed, isOld: false))
+    }
+
+    private func makeEchoedAttachments(from request: SendMessageRequest) -> [Attachment] {
+        request.attachments.enumerated().map { idx, item -> Attachment in
+            let mediaID = "fake-media-\(request.temporaryID)-\(idx)"
+            storedBlobs[mediaID] = item.data
+            let fakeKey = Data(repeating: 0x11, count: 32)
+            return Attachment(
+                id: mediaID,
+                kind: item.kind,
+                fileName: item.fileName,
+                mimeType: item.mimeType,
+                byteSize: Int64(item.data.count),
+                source: .remote(mediaID: mediaID, decryptionKey: fakeKey, needsFullSizeRequest: false)
+            )
+        }
+    }
+
+    private func updateConversationSnippetAfterSend(
+        for request: SendMessageRequest,
+        echoed: Message,
+        attachments: [Attachment]
+    ) {
+        guard let idx = storedConversations.firstIndex(where: { $0.id == request.conversationID }) else { return }
+        let conv = storedConversations[idx]
+        let preview = request.text.isEmpty ? (attachments.first?.fileName ?? "Attachment") : request.text
+        storedConversations[idx] = Conversation(
+            id: conv.id,
+            stableID: conv.stableID,
+            title: conv.title,
+            snippet: preview,
+            lastMessageAt: echoed.sentAt,
+            unreadCount: 0,
+            isMuted: conv.isMuted,
+            isArchived: conv.isArchived,
+            isRCS: conv.isRCS,
+            isGroup: conv.isGroup,
+            avatarHexColor: conv.avatarHexColor,
+            defaultOutgoingParticipantID: conv.defaultOutgoingParticipantID,
+            latestMessageID: echoed.id,
+            participants: conv.participants,
+            simNumber: conv.simNumber
+        )
+        continuation.yield(.conversation(storedConversations[idx]))
     }
 
     func markRead(conversationID: ConversationID, messageID: MessageID) async throws {
@@ -177,7 +213,9 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
     }
 
     func setTyping(conversationID: ConversationID, isTyping: Bool, simNumber: Int32?) async throws {}
+}
 
+extension FakeBackend {
     func setConversationMuted(conversationID: ConversationID, isMuted: Bool) async throws {
         guard let idx = storedConversations.firstIndex(where: { $0.id == conversationID }) else { return }
         let conv = storedConversations[idx]
@@ -254,9 +292,7 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
         continuation.yield(.conversation(created))
         return created
     }
-}
 
-extension FakeBackend {
     func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
         guard !cookies.isEmpty else { throw PairingFailure.missingCookies }
         let idx = deviceIndex ?? 0
@@ -286,5 +322,71 @@ extension FakeBackend {
         paired = false
         continuation.yield(.pairing(.idle))
         continuation.yield(.health(.disconnected))
+    }
+
+    func downloadMedia(mediaID: String, decryptionKey: Data) async throws -> Data {
+        if let data = storedBlobs[mediaID] {
+            return data
+        }
+        throw PairingFailure.transport("Missing fake media blob.")
+    }
+
+    func requestFullSizeImage(messageID: String, actionMessageID: String) async throws {}
+
+    func sendReaction(messageID: MessageID, emoji: String, action: ReactionAction) async throws {
+        recordedReactions.append(RecordedReaction(messageID: messageID, emoji: emoji, action: action))
+        for (convID, messages) in storedMessages {
+            guard let idx = messages.firstIndex(where: { $0.id == messageID }) else { continue }
+            var list = messages
+            let target = list[idx]
+            let updatedReactions = Self.updatedReactions(
+                target.reactions,
+                emoji: emoji,
+                action: action,
+                participantID: "me-1"
+            )
+            let replaced = Message(
+                id: target.id,
+                temporaryID: target.temporaryID,
+                conversationID: target.conversationID,
+                senderName: target.senderName,
+                participantID: target.participantID,
+                isOutgoing: target.isOutgoing,
+                body: target.body,
+                sentAt: target.sentAt,
+                status: target.status,
+                replyToMessageID: target.replyToMessageID,
+                isTombstone: target.isTombstone,
+                failureReason: target.failureReason,
+                attachments: target.attachments,
+                reactions: updatedReactions
+            )
+            list[idx] = replaced
+            storedMessages[convID] = list
+            continuation.yield(.message(replaced, isOld: false))
+            return
+        }
+    }
+
+    func deleteMessage(messageID: MessageID) async throws {
+        deletedMessageIDs.append(messageID)
+        for (convID, messages) in storedMessages {
+            guard let idx = messages.firstIndex(where: { $0.id == messageID }) else { continue }
+            var list = messages
+            let removed = list.remove(at: idx)
+            storedMessages[convID] = list
+            let tombstone = Message(
+                id: removed.id,
+                conversationID: removed.conversationID,
+                senderName: removed.senderName,
+                isOutgoing: removed.isOutgoing,
+                body: "",
+                sentAt: removed.sentAt,
+                status: removed.status,
+                isTombstone: true
+            )
+            continuation.yield(.message(tombstone, isOld: false))
+            return
+        }
     }
 }

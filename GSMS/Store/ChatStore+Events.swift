@@ -117,17 +117,22 @@ extension ChatStore {
             timelineModel.clearTypingIfExpired(for: message.conversationID)
         }
         let conv = conversationsModel.all.first { $0.id == message.conversationID }
+        let isMutedOrArchived = (conv?.isMuted ?? false) || (conv?.isArchived ?? false)
         let isFrontmost = isWindowVisible && isFrontmostKey && selectedConversationID == message.conversationID
         if isFrontmost && !isOld && !message.isOutgoing && !message.isTombstone {
             Task {
                 await self.markConversationReadIfNeeded(message.conversationID, explicitMessageID: message.id)
             }
         }
+        if !isOld && !message.isOutgoing && !message.isTombstone && !isMutedOrArchived,
+           let otp = OTPDetector.detect(in: message.body) {
+            handleDetectedOTP(otp, isFrontmost: isFrontmost)
+        }
         let candidate = NotificationCandidate(
             message: message,
             conversationTitle: conv?.title ?? message.senderName,
             isOld: isOld,
-            isMuted: (conv?.isMuted ?? false) || (conv?.isArchived ?? false),
+            isMuted: isMutedOrArchived,
             isConversationActiveAndFrontmost: isFrontmost
         )
         if SystemNotifier.shouldDeliver(candidate) {

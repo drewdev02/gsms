@@ -87,3 +87,4 @@ public typealias MessagesBackend = ConnectionBackend
     & TimelineBackend
     & ConversationBackend
     & ContactsBackend
+    & MediaBackend
