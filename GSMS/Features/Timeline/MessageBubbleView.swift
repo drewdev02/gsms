@@ -3,6 +3,7 @@ import GSMSDomain
 import SwiftUI
 
 struct MessageBubbleView: View {
+    @Bindable var store: ChatStore
     let item: TimelineMessageItem
     let quotedMessage: Message?
     let isRCS: Bool
@@ -59,11 +60,22 @@ struct MessageBubbleView: View {
                     quotePreview(for: quotedMessage)
                 }
 
-                Text(message.body)
-                    .font(.body)
-                    .foregroundStyle(message.isOutgoing ? .white : .primary)
-                    .multilineTextAlignment(.leading)
-                    .textSelection(.enabled)
+                ForEach(message.attachments) { attachment in
+                    AttachmentBubbleView(
+                        store: store,
+                        message: message,
+                        attachment: attachment,
+                        isOutgoing: message.isOutgoing
+                    )
+                }
+
+                if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(message.body)
+                        .font(.body)
+                        .foregroundStyle(message.isOutgoing ? .white : .primary)
+                        .multilineTextAlignment(.leading)
+                        .textSelection(.enabled)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

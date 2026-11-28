@@ -142,6 +142,7 @@ struct TimelineView: View {
         case .message(let item):
             let quoted = item.message.replyToMessageID.flatMap { messagesByID[$0] }
             MessageBubbleView(
+                store: store,
                 item: item,
                 quotedMessage: quoted,
                 isRCS: conversation.isRCS,
