@@ -21,6 +21,8 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
     public let replyToMessageID: String?
     public let isTombstone: Bool
     public let failureReason: String?
+    public let attachments: [Attachment]
+    public let reactions: [MessageReaction]
 
     public init(
         id: MessageID,
@@ -34,7 +36,9 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
         status: MessageStatus,
         replyToMessageID: String? = nil,
         isTombstone: Bool = false,
-        failureReason: String? = nil
+        failureReason: String? = nil,
+        attachments: [Attachment] = [],
+        reactions: [MessageReaction] = []
     ) {
         self.id = id
         self.temporaryID = temporaryID
@@ -48,6 +52,8 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
         self.replyToMessageID = replyToMessageID
         self.isTombstone = isTombstone
         self.failureReason = failureReason
+        self.attachments = attachments
+        self.reactions = reactions
     }
 }
 

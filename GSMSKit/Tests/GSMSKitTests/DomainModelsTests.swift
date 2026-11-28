@@ -106,4 +106,55 @@ struct DomainModelsTests {
         #expect(PhoneNormalization.hasEquivalentDigits("+1 (555) 123-4567", "555-123-4567"))
         #expect(!PhoneNormalization.hasEquivalentDigits("+15551234567", "+15559990000"))
     }
+
+    @Test func attachmentAndReactionModelsPreserveMediaAndReactions() throws {
+        let key = Data(repeating: 0xAB, count: 32)
+        let attachment = Attachment(
+            id: "att-1",
+            actionMessageID: "act-1",
+            kind: .image,
+            fileName: "photo.jpg",
+            mimeType: "image/jpeg",
+            byteSize: 2048,
+            width: 1200,
+            height: 800,
+            source: .remote(mediaID: "media-9", decryptionKey: key, needsFullSizeRequest: false),
+            thumbnailSource: .remote(mediaID: "thumb-9", decryptionKey: key, needsFullSizeRequest: true)
+        )
+        let reaction = MessageReaction(emoji: "❤️", participantIDs: ["me-1", "p-alex"])
+        let outgoing = OutgoingAttachment(
+            fileName: "voice.m4a",
+            mimeType: "audio/mp4",
+            data: Data([0x01, 0x02]),
+            kind: .audio
+        )
+        let message = Message(
+            id: MessageID(rawValue: "m-media"),
+            conversationID: ConversationID(rawValue: "c-1"),
+            senderName: "Alex",
+            isOutgoing: false,
+            body: "",
+            sentAt: Date(timeIntervalSince1970: 1_700_000_000),
+            status: .delivered,
+            attachments: [attachment],
+            reactions: [reaction]
+        )
+        let req = SendMessageRequest(
+            conversationID: ConversationID(rawValue: "c-1"),
+            text: "",
+            temporaryID: "tmp-att",
+            attachments: [outgoing]
+        )
+
+        #expect(attachment.preferredExtension == "jpg")
+        #expect(reaction.count == 2)
+        #expect(reaction.includes(participantID: "me-1"))
+        #expect(message.attachments.count == 1)
+        #expect(message.reactions.first?.emoji == "❤️")
+        #expect(req.attachments.first?.kind == .audio)
+
+        let data = try JSONEncoder().encode(message)
+        let decoded = try JSONDecoder().decode(Message.self, from: data)
+        #expect(decoded == message)
+    }
 }

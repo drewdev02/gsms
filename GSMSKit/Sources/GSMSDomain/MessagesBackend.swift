@@ -25,6 +25,7 @@ public struct SendMessageRequest: Hashable, Sendable {
     public let simNumber: Int32?
     public let forceRCS: Bool
     public let replyToMessageID: String?
+    public let attachments: [OutgoingAttachment]
 
     public init(
         conversationID: ConversationID,
@@ -33,7 +34,8 @@ public struct SendMessageRequest: Hashable, Sendable {
         participantID: String = "",
         simNumber: Int32? = nil,
         forceRCS: Bool = false,
-        replyToMessageID: String? = nil
+        replyToMessageID: String? = nil,
+        attachments: [OutgoingAttachment] = []
     ) {
         self.conversationID = conversationID
         self.text = text
@@ -42,6 +44,7 @@ public struct SendMessageRequest: Hashable, Sendable {
         self.simNumber = simNumber
         self.forceRCS = forceRCS
         self.replyToMessageID = replyToMessageID
+        self.attachments = attachments
     }
 }
 
@@ -70,6 +73,13 @@ public protocol ContactsBackend: Sendable {
         rcsGroupName: String?,
         createRCSGroup: Bool
     ) async throws -> Conversation
+}
+
+public protocol MediaBackend: Sendable {
+    func downloadMedia(mediaID: String, decryptionKey: Data) async throws -> Data
+    func requestFullSizeImage(messageID: String, actionMessageID: String) async throws
+    func sendReaction(messageID: MessageID, emoji: String, action: ReactionAction) async throws
+    func deleteMessage(messageID: MessageID) async throws
 }
 
 public typealias MessagesBackend = ConnectionBackend
