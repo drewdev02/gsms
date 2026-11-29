@@ -29,4 +29,8 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
         }
         return url as NSURL?
     }
+
+    func windowWillClose(_ notification: Notification) {
+        previewURLs = []
+    }
 }

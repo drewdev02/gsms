@@ -22,6 +22,21 @@ final class VoiceRecorderService {
     private var meterTask: Task<Void, Never>?
     private var isStarting = false
 
+    init() {
+        Self.cleanupOrphanedRecordings()
+    }
+
+    static func cleanupOrphanedRecordings() {
+        let tempDir = FileManager.default.temporaryDirectory
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: tempDir,
+            includingPropertiesForKeys: nil
+        ) else { return }
+        for file in files where file.lastPathComponent.hasPrefix("gsms-voice-") && file.pathExtension == "m4a" {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     static func formattedDuration(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds.rounded(.down)))
         return String(format: "%d:%02d", total / 60, total % 60)

@@ -74,7 +74,7 @@ struct AudioPlayerBubbleView: View {
 
     private func startTimer() {
         progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+        let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
             Task { @MainActor in
                 guard let player else { return }
                 currentTime = player.currentTime
@@ -86,6 +86,8 @@ struct AudioPlayerBubbleView: View {
                 }
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        progressTimer = timer
     }
 
     private func stopPlayback() {

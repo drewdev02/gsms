@@ -11,8 +11,8 @@ private final class HotKeyHandlerBox: @unchecked Sendable {
 
 @MainActor
 final class GlobalHotKeyManager {
-    private var hotKeyRef: EventHotKeyRef?
-    private var eventHandlerRef: EventHandlerRef?
+    private nonisolated(unsafe) var hotKeyRef: EventHotKeyRef?
+    private nonisolated(unsafe) var eventHandlerRef: EventHandlerRef?
     private let callbackBox: HotKeyHandlerBox
 
     private var isTestHost: Bool {
@@ -29,6 +29,15 @@ final class GlobalHotKeyManager {
             registerIfNeeded()
         } else {
             unregister()
+        }
+    }
+
+    deinit {
+        if let hotKeyRef {
+            UnregisterEventHotKey(hotKeyRef)
+        }
+        if let eventHandlerRef {
+            RemoveEventHandler(eventHandlerRef)
         }
     }
 
