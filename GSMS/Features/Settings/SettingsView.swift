@@ -196,7 +196,7 @@ private struct AccountSettingsTab: View {
             Section("Local Media Cache") {
                 Button("Clear Cached Media Files") {
                     Task {
-                        try? await store.mediaCacheStore?.clear()
+                        await store.clearMediaCache()
                         cacheNotice = "Local attachment cache cleared."
                     }
                 }

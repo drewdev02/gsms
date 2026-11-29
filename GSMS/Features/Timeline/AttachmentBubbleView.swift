@@ -124,13 +124,27 @@ struct AttachmentBubbleView: View {
         if let localURL {
             AudioPlayerBubbleView(url: localURL, isOutgoing: isOutgoing)
                 .contextMenu { attachmentContextMenu(for: localURL) }
-        } else {
+        } else if isLoading {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
                 Text("Loading audio…")
                     .font(.caption)
                     .foregroundStyle(isOutgoing ? Color.white.opacity(0.85) : .secondary)
+            }
+            .padding(.vertical, 6)
+        } else {
+            HStack(spacing: 8) {
+                Image(systemName: "waveform.slash")
+                    .foregroundStyle(isOutgoing ? Color.white.opacity(0.85) : .secondary)
+                Text("Audio unavailable")
+                    .font(.caption)
+                    .foregroundStyle(isOutgoing ? Color.white.opacity(0.85) : .secondary)
+                Button("Retry") {
+                    Task { await loadAttachment() }
+                }
+                .buttonStyle(.link)
+                .font(.caption.weight(.semibold))
             }
             .padding(.vertical, 6)
         }
@@ -223,6 +237,9 @@ struct AttachmentBubbleView: View {
             panel.allowedContentTypes = [type]
         }
         guard panel.runModal() == .OK, let destination = panel.url else { return }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try? FileManager.default.removeItem(at: destination)
+        }
         try? FileManager.default.copyItem(at: sourceURL, to: destination)
     }
 }

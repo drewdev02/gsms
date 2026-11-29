@@ -151,6 +151,127 @@ struct Phase2StoreTests {
         #expect(pasteboard.copiedStrings == ["482910"])
     }
 
+    @Test @MainActor func failedAttachmentSendHydrateAndRetryPreserveAttachments() async throws {
+        let backend = FakeBackend(initiallyPaired: true)
+        await backend.setNextSendError(PairingFailure.transport("Offline"))
+        let store = ChatStore(backend: backend)
+        await store.start()
+        let demo1 = ConversationID(rawValue: "demo-1")
+        await store.selectConversation(demo1)
+
+        let clip = OutgoingAttachment(
+            fileName: "receipt.png",
+            mimeType: "image/png",
+            data: Data([0x89, 0x50, 0x4E, 0x47]),
+            kind: .image
+        )
+        store.draftsModel.addAttachment(clip, for: demo1)
+        await store.sendCurrentDraft()
+
+        let failed = try #require(store.timelineModel.messages(for: demo1).last { $0.status == .failed })
+        #expect(failed.attachments.count == 1)
+
+        await store.retryMessage(failed)
+        let retriedRequest = await backend.sentRequests.last
+        #expect(retriedRequest?.attachments.count == 1)
+        #expect(retriedRequest?.attachments.first?.fileName == "receipt.png")
+    }
+
+    @Test @MainActor func clearMediaCacheInvalidatesMemoryAndDiskAttachmentURLs() async throws {
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gsms-cache-clear-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let cache = MediaCacheStore(directoryURL: cacheDir)
+        let store = ChatStore(backend: FakeBackend(initiallyPaired: true), mediaCacheStore: cache)
+        let attachment = Attachment(
+            id: "att-inline",
+            kind: .image,
+            fileName: "img.png",
+            mimeType: "image/png",
+            source: .inline(Data([0x89, 0x50, 0x4E, 0x47]))
+        )
+
+        let firstURL = try #require(await store.loadAttachmentURL(for: attachment))
+        #expect(FileManager.default.fileExists(atPath: firstURL.path))
+
+        try? FileManager.default.removeItem(at: firstURL)
+        let reloaded = try #require(await store.loadAttachmentURL(for: attachment))
+        #expect(FileManager.default.fileExists(atPath: reloaded.path))
+
+        await store.clearMediaCache()
+        #expect(store.timelineModel.cachedAttachmentURL(forKey: attachment.id) == nil)
+    }
+
+    @Test @MainActor func otpExpiryClearsPasteboardAndLatestOTPAfterDelay() async throws {
+        let suite = "com.gsms.tests.otpexpiry.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let prefs = AppPreferences(defaults: defaults)
+        prefs.otpClipboardClearDelaySeconds = 1
+        let pasteboard = RecordingPasteboard()
+        let store = ChatStore(backend: FakeBackend(initiallyPaired: true), preferences: prefs, pasteboard: pasteboard)
+        store.otpClearDelayOverride = .milliseconds(25)
+
+        store.copyOTPToPasteboard("991122")
+        #expect(pasteboard.currentString == "991122")
+        #expect(store.latestOTP?.code == "991122")
+
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(pasteboard.currentString == nil)
+        #expect(store.latestOTP == nil)
+        #expect(!store.otpBannerVisible)
+    }
+
+    @Test @MainActor func forwardAndQuickReplyDispatchAndResolveParticipantIDFallback() async throws {
+        let conv = Conversation(
+            id: ConversationID(rawValue: "c-real"),
+            title: "Group",
+            snippet: "",
+            lastMessageAt: Date(),
+            unreadCount: 0,
+            isMuted: false,
+            isArchived: false,
+            isRCS: true,
+            isGroup: true,
+            defaultOutgoingParticipantID: nil,
+            participants: [
+                Participant(
+                    id: ParticipantID(rawValue: "real-me-7"),
+                    name: "Me",
+                    formattedNumber: "+15550000",
+                    normalizedNumber: "+15550000",
+                    isMe: true,
+                    isVisible: false
+                ),
+            ]
+        )
+        let backend = FakeBackend(initiallyPaired: true)
+        let store = ChatStore(backend: backend)
+        store.conversationsModel.merge([conv])
+
+        await store.sendQuickReply(text: "Quick hello", to: conv.id)
+        let sent = await backend.sentRequests.last
+        #expect(sent?.participantID == "real-me-7")
+        #expect(sent?.text == "Quick hello")
+        #expect(store.resolvedMyParticipantID(for: conv.id) == "real-me-7")
+
+        let sourceMsg = Message(
+            id: MessageID(rawValue: "src-1"),
+            conversationID: ConversationID(rawValue: "other"),
+            senderName: "Bob",
+            isOutgoing: false,
+            body: "Forward payload",
+            sentAt: Date(),
+            status: .delivered
+        )
+        await store.forwardMessage(sourceMsg, to: conv.id)
+        let forwarded = await backend.sentRequests.last
+        #expect(forwarded?.conversationID == conv.id)
+        #expect(forwarded?.text == "Forward payload")
+    }
+
     private static func otpMsg(id: String, convID: String, outgoing: Bool, body: String) -> Message {
         Message(
             id: MessageID(rawValue: id),

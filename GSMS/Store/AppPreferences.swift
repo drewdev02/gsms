@@ -54,6 +54,7 @@ final class AppPreferences {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored var onAccessoryPreferencesChanged: (@MainActor () -> Void)?
 
     var appearanceMode: AppearanceMode {
         didSet { defaults.set(appearanceMode.rawValue, forKey: Key.appearanceMode) }
@@ -91,11 +92,17 @@ final class AppPreferences {
     }
 
     var showMenuBarItem: Bool {
-        didSet { defaults.set(showMenuBarItem, forKey: Key.showMenuBarItem) }
+        didSet {
+            defaults.set(showMenuBarItem, forKey: Key.showMenuBarItem)
+            onAccessoryPreferencesChanged?()
+        }
     }
 
     var globalHotKeyEnabled: Bool {
-        didSet { defaults.set(globalHotKeyEnabled, forKey: Key.globalHotKeyEnabled) }
+        didSet {
+            defaults.set(globalHotKeyEnabled, forKey: Key.globalHotKeyEnabled)
+            onAccessoryPreferencesChanged?()
+        }
     }
 
     var hideWindowOnClose: Bool {

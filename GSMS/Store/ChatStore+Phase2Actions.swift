@@ -73,16 +73,42 @@ extension ChatStore {
 
         otpClearTask?.cancel()
         let clearDelay = preferences.otpClipboardClearDelaySeconds
-        guard clearDelay > 0 else { return }
+        let effectiveDelay: Duration? = if let otpClearDelayOverride {
+            otpClearDelayOverride
+        } else if clearDelay > 0 {
+            .seconds(clearDelay)
+        } else {
+            nil
+        }
+        guard let effectiveDelay else { return }
         otpClearTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(clearDelay))
+            try? await Task.sleep(for: effectiveDelay)
             guard let self, !Task.isCancelled else { return }
             self.pasteboard.clearIfCurrentMatches(cleaned)
+            if self.latestOTP?.code == cleaned {
+                self.setOTPBanner(detection: nil, visible: false)
+            }
         }
     }
 
     func dismissOTPBanner() {
-        setOTPBanner(detection: latestOTP, visible: false)
+        setOTPBanner(detection: nil, visible: false)
+    }
+
+    func resolvedMyParticipantID(for conversationID: ConversationID) -> String {
+        let conv = conversationsModel.all.first { $0.id == conversationID }
+        if let explicit = conv?.defaultOutgoingParticipantID, !explicit.isEmpty {
+            return explicit
+        }
+        if let me = conv?.participants.first(where: \.isMe)?.id.rawValue, !me.isEmpty {
+            return me
+        }
+        return "me-1"
+    }
+
+    func clearMediaCache() async {
+        try? await mediaCacheStore?.clear()
+        timelineModel.clearAttachmentURLCache()
     }
 
     func handleDetectedOTP(_ detection: OTPDetection, isFrontmost: Bool) {
@@ -103,7 +129,7 @@ extension ChatStore {
     ) async {
         let tempID = UUID().uuidString.lowercased()
         let conv = conversationsModel.all.first { $0.id == conversationID }
-        let participantID = conv?.defaultOutgoingParticipantID ?? ""
+        let participantID = resolvedMyParticipantID(for: conversationID)
         let defaultSIM = connectionModel.simCards.first(where: \.isDefault)?.simNumber
         let simNumber = draftsModel.draft(for: conversationID).selectedSIMNumber ?? conv?.simNumber ?? defaultSIM
 
@@ -142,7 +168,10 @@ extension ChatStore {
 
     func loadAttachmentURL(for attachment: Attachment) async -> URL? {
         if let existing = timelineModel.cachedAttachmentURL(forKey: attachment.id) {
-            return existing
+            if FileManager.default.fileExists(atPath: existing.path) {
+                return existing
+            }
+            timelineModel.removeCachedAttachmentURL(forKey: attachment.id)
         }
         let source = preferredReadableSource(for: attachment)
         switch source {
@@ -165,7 +194,8 @@ extension ChatStore {
                     ext: attachment.preferredExtension
                 )
             } catch {
-                connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+                let safe = Redaction.scrub(error.localizedDescription)
+                chatStoreLog.warning("Attachment download failed: \(safe, privacy: .public)")
                 return nil
             }
         case .unavailable:
@@ -186,8 +216,7 @@ extension ChatStore {
     }
 
     func toggleReaction(_ emoji: String, on message: Message) async {
-        let conv = conversationsModel.all.first { $0.id == message.conversationID }
-        let myParticipantID = conv?.defaultOutgoingParticipantID ?? "me-1"
+        let myParticipantID = resolvedMyParticipantID(for: message.conversationID)
         let alreadyAdded = message.reactions.contains {
             $0.emoji == emoji && $0.includes(participantID: myParticipantID)
         }
@@ -216,6 +245,14 @@ extension ChatStore {
     }
 
     func deleteMessage(_ message: Message) async {
+        let isLocalPlaceholder = message.status == .sending
+            || message.status == .failed
+            || message.temporaryID == message.id.rawValue
+        if isLocalPlaceholder {
+            timelineModel.removeFailedMessage(id: message.id, in: message.conversationID)
+            scheduleSnapshotSave()
+            return
+        }
         do {
             try await backend.deleteMessage(messageID: message.id)
             timelineModel.removeFailedMessage(id: message.id, in: message.conversationID)

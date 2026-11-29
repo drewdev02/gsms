@@ -35,6 +35,8 @@ struct AppDelegateLifecycleTests {
         #expect(NewConversationRecipientPolicy.canAddManualNumber("22395", existingIDs: []) == true)
         #expect(NewConversationRecipientPolicy.canAddManualNumber("729725", existingIDs: []) == true)
         #expect(NewConversationRecipientPolicy.canAddManualNumber("1234", existingIDs: []) == false)
+        #expect(NewConversationRecipientPolicy.canAddManualNumber("Alice", existingIDs: []) == false)
+        #expect(NewConversationRecipientPolicy.canAddManualNumber("David", existingIDs: []) == false)
         #expect(NewConversationRecipientPolicy.canAddManualNumber("22395", existingIDs: ["22395"]) == false)
     }
 

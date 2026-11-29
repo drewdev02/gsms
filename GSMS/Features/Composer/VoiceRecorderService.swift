@@ -20,6 +20,7 @@ final class VoiceRecorderService {
     private var outputURL: URL?
     private var startDate: Date?
     private var meterTask: Task<Void, Never>?
+    private var isStarting = false
 
     static func formattedDuration(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds.rounded(.down)))
@@ -33,6 +34,10 @@ final class VoiceRecorderService {
     }
 
     func startRecording() async {
+        guard state == .idle, !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
+
         let authorized = await ensureMicrophoneAccess()
         guard authorized else {
             state = .error(

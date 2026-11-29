@@ -158,4 +158,24 @@ struct SystemNotifierTests {
         )
         #expect(copiedCodes == ["482910"])
     }
+
+    @Test @MainActor func dismissActionDoesNotSelectConversationWhileDefaultActionSelects() async {
+        let center = MockNotificationCenter()
+        var selectedIDs: [ConversationID] = []
+        let notifier = SystemNotifier(center: center, onSelectConversation: { selectedIDs.append($0) })
+
+        await notifier.handleAction(
+            identifier: UNNotificationDismissActionIdentifier,
+            userInfo: ["conversationID": "c-1"],
+            inputText: nil
+        )
+        #expect(selectedIDs.isEmpty)
+
+        await notifier.handleAction(
+            identifier: UNNotificationDefaultActionIdentifier,
+            userInfo: ["conversationID": "c-1"],
+            inputText: nil
+        )
+        #expect(selectedIDs == [ConversationID(rawValue: "c-1")])
+    }
 }

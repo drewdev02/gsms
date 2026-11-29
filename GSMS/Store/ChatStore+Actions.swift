@@ -81,13 +81,38 @@ extension ChatStore {
         let defaultSIM = connectionModel.simCards.first(where: \.isDefault)?.simNumber
         let simNumber = draft.selectedSIMNumber ?? conv?.simNumber ?? defaultSIM
 
+        var outgoingAttachments: [OutgoingAttachment] = []
+        for attachment in message.attachments {
+            let rawData: Data? = switch attachment.source {
+            case .inline(let data):
+                data
+            case .remote, .unavailable:
+                if let url = await loadAttachmentURL(for: attachment) {
+                    try? Data(contentsOf: url)
+                } else {
+                    nil
+                }
+            }
+            if let rawData {
+                outgoingAttachments.append(
+                    OutgoingAttachment(
+                        fileName: attachment.fileName,
+                        mimeType: attachment.mimeType,
+                        data: rawData,
+                        kind: attachment.kind
+                    )
+                )
+            }
+        }
+
         timelineModel.removeFailedMessage(id: message.id, in: message.conversationID)
         timelineModel.beginOptimisticSend(
             conversationID: message.conversationID,
             text: message.body,
             temporaryID: tempID,
             participantID: message.participantID,
-            replyToMessageID: message.replyToMessageID
+            replyToMessageID: message.replyToMessageID,
+            attachments: message.attachments
         )
         let request = SendMessageRequest(
             conversationID: message.conversationID,
@@ -96,7 +121,8 @@ extension ChatStore {
             participantID: message.participantID,
             simNumber: simNumber,
             forceRCS: false,
-            replyToMessageID: message.replyToMessageID
+            replyToMessageID: message.replyToMessageID,
+            attachments: outgoingAttachments
         )
         await dispatchSend(request)
     }

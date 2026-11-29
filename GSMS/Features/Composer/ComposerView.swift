@@ -313,7 +313,11 @@ private extension ComposerView {
                 Text(replyHeaderTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text(quotedMessage?.body ?? "Quoted message (\(replyID.rawValue))")
+                Text(
+                    quotedMessage?.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                        ? (quotedMessage?.body ?? "Quoted message")
+                        : "Quoted message"
+                )
                     .font(.caption)
                     .foregroundStyle(.primary)
                     .lineLimit(1)

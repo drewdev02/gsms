@@ -5,6 +5,7 @@ import GSMSDomain
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     weak var store: ChatStore?
+    var openMainWindowHandler: (@MainActor () -> Void)?
     private weak var mainWindow: NSWindow?
     private var isExplicitQuit = false
     private var menuBarController: MenuBarController?
@@ -17,6 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func configurePhase2Accessories(store: ChatStore) {
         self.store = store
         guard !isTestHost else { return }
+        store.preferences.onAccessoryPreferencesChanged = { [weak self] in
+            self?.syncMenuBarAndHotKey()
+        }
         if menuBarController == nil {
             menuBarController = MenuBarController(store: store) { [weak self, weak store] conversationID in
                 self?.showMainWindow()
@@ -68,7 +72,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             $0.canBecomeMain && $0.sheetParent == nil && !($0 is NSPanel)
         }
         NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        if let window, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+        } else if let openMainWindowHandler, mainWindow == nil || window?.isVisible == false {
+            openMainWindowHandler()
+            window?.makeKeyAndOrderFront(nil)
+        } else {
+            window?.makeKeyAndOrderFront(nil)
+        }
         store?.windowVisibilityChanged(true)
         syncFocusState()
     }
@@ -137,6 +148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func syncFocusState() {
         guard !isTestHost else { return }
+        if menuBarController?.isPopoverShown == true {
+            store?.appFocusChanged(false)
+            return
+        }
         let isVisible = mainWindow?.isVisible ?? false
         let isActiveAndKey = NSApp.isActive && isVisible && (mainWindow?.isKeyWindow ?? false)
         store?.appFocusChanged(isActiveAndKey)

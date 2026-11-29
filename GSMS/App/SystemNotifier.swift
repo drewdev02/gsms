@@ -232,10 +232,14 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
         case Self.copyOTPActionID:
             guard let rawOTP, !rawOTP.isEmpty else { return }
             onCopyOTP?(rawOTP)
-        default:
+        case UNNotificationDismissActionIdentifier:
+            return
+        case UNNotificationDefaultActionIdentifier:
             if let rawConvID, !rawConvID.isEmpty {
                 onSelectConversation(ConversationID(rawValue: rawConvID))
             }
+        default:
+            break
         }
     }
 

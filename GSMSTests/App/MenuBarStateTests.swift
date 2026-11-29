@@ -5,6 +5,7 @@ import Testing
 @MainActor
 private final class MockStatusBarHost: StatusBarItemHosting {
     private(set) var isAttached = false
+    var isPopoverShown: Bool { false }
     private(set) var lastTitle: String?
     private(set) var lastAccessibilityLabel: String?
     private(set) var detachCount = 0

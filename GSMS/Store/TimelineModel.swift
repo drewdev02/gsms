@@ -27,6 +27,14 @@ final class TimelineModel {
         attachmentURLsByKey[key] = url
     }
 
+    func removeCachedAttachmentURL(forKey key: String) {
+        attachmentURLsByKey.removeValue(forKey: key)
+    }
+
+    func clearAttachmentURLCache() {
+        attachmentURLsByKey.removeAll()
+    }
+
     func replaceMessages(_ messages: [Message], for conversationID: ConversationID) {
         messagesByConversation[conversationID] = messages
     }
@@ -71,7 +79,9 @@ final class TimelineModel {
                     status: .failed,
                     replyToMessageID: message.replyToMessageID,
                     isTombstone: message.isTombstone,
-                    failureReason: message.failureReason ?? "Send interrupted before completion"
+                    failureReason: message.failureReason ?? "Send interrupted before completion",
+                    attachments: message.attachments,
+                    reactions: message.reactions
                 )
             }
             messagesByConversation[id] = deduplicateAndSort(cleaned)
@@ -181,7 +191,9 @@ final class TimelineModel {
             status: .failed,
             replyToMessageID: old.replyToMessageID,
             isTombstone: old.isTombstone,
-            failureReason: reason
+            failureReason: reason,
+            attachments: old.attachments,
+            reactions: old.reactions
         )
         messagesByConversation[conversationID] = list
     }

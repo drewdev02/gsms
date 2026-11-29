@@ -95,7 +95,7 @@ struct MessageBubbleView: View {
 
     @ViewBuilder
     private var hoverReactButton: some View {
-        if !message.isTombstone {
+        if !message.isTombstone && !isPendingOrFailed {
             Button {
                 showReactionPicker = true
             } label: {
@@ -183,16 +183,18 @@ struct MessageBubbleView: View {
                     Label("Reply", systemImage: "arrowshape.turn.up.left")
                 }
 
-                Button {
-                    showReactionPicker = true
-                } label: {
-                    Label("React…", systemImage: "face.smiling")
-                }
+                if !isPendingOrFailed {
+                    Button {
+                        showReactionPicker = true
+                    } label: {
+                        Label("React…", systemImage: "face.smiling")
+                    }
 
-                Button {
-                    showForwardSheet = true
-                } label: {
-                    Label("Forward…", systemImage: "arrowshape.turn.up.forward")
+                    Button {
+                        showForwardSheet = true
+                    } label: {
+                        Label("Forward…", systemImage: "arrowshape.turn.up.forward")
+                    }
                 }
 
                 if message.status == .failed {
@@ -354,10 +356,12 @@ private extension MessageBubbleView {
         return isCompact ? 2 : 3
     }
 
+    var isPendingOrFailed: Bool {
+        message.status == .sending || message.status == .failed
+    }
+
     var myParticipantID: String {
-        store.conversationsModel.all
-            .first { $0.id == message.conversationID }?
-            .defaultOutgoingParticipantID ?? "me-1"
+        store.resolvedMyParticipantID(for: message.conversationID)
     }
 
     func copyBodyToPasteboard() {

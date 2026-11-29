@@ -23,6 +23,7 @@ enum MenuBarBadgeFormatter {
 @MainActor
 protocol StatusBarItemHosting: AnyObject {
     var isAttached: Bool { get }
+    var isPopoverShown: Bool { get }
     func attach()
     func update(title: String?, accessibilityLabel: String)
     func closePopover()
@@ -37,6 +38,10 @@ final class SystemStatusBarHost: NSObject, StatusBarItemHosting {
 
     var isAttached: Bool {
         statusItem != nil
+    }
+
+    var isPopoverShown: Bool {
+        popover?.isShown == true
     }
 
     init(makePopoverRoot: @escaping () -> AnyView) {
@@ -100,6 +105,10 @@ final class SystemStatusBarHost: NSObject, StatusBarItemHosting {
 @MainActor
 final class MenuBarController {
     private let host: any StatusBarItemHosting
+
+    var isPopoverShown: Bool {
+        host.isPopoverShown
+    }
 
     init(host: any StatusBarItemHosting) {
         self.host = host

@@ -86,6 +86,9 @@ struct GSMSApp: App {
                     WindowAccessor { window in
                         appDelegate.registerMainWindow(window)
                     }
+                    OpenWindowBridgeView { action in
+                        appDelegate.openMainWindowHandler = action
+                    }
                 }
             }
             .task {
@@ -238,6 +241,19 @@ struct GSMSApp: App {
     private func updateDockBadge(count: Int) {
         guard !isTestHost else { return }
         NSApp.dockTile.badgeLabel = DockBadgeCoordinator.badgeLabel(for: count)
+    }
+}
+
+private struct OpenWindowBridgeView: View {
+    @Environment(\.openWindow) private var openWindow
+    let register: (@escaping @MainActor () -> Void) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                register { openWindow(id: "main") }
+            }
     }
 }
 

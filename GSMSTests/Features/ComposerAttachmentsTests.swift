@@ -82,4 +82,34 @@ struct ComposerAttachmentsTests {
             _ = try ComposerAttachmentLoader.fromImageData(Data("not an image".utf8))
         }
     }
+
+    @Test @MainActor func loadFromPasteboardHandlesImagesAndReturnsNilForPlainText() throws {
+        let board = NSPasteboard.withUniqueName()
+        board.clearContents()
+        board.setString("Hello plain clipboard", forType: .string)
+        #expect(ComposerAttachmentLoader.load(fromPasteboard: board) == nil)
+
+        let rep = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: 2,
+                pixelsHigh: 2,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        board.clearContents()
+        board.setData(png, forType: .png)
+
+        let loaded = try #require(ComposerAttachmentLoader.load(fromPasteboard: board))
+        #expect(loaded.errors.isEmpty)
+        #expect(loaded.attachments.count == 1)
+        #expect(loaded.attachments.first?.mimeType == "image/png")
+    }
 }
