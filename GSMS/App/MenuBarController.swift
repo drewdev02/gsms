@@ -116,6 +116,7 @@ final class MenuBarController {
 
     convenience init(
         store: ChatStore,
+        appLock: AppLockController,
         onOpenMainWindow: @escaping @MainActor (ConversationID?) -> Void
     ) {
         weak var weakHost: SystemStatusBarHost?
@@ -123,6 +124,7 @@ final class MenuBarController {
             AnyView(
                 MenuBarPopoverView(
                     store: store,
+                    appLock: appLock,
                     onOpenMainWindow: onOpenMainWindow,
                     onClosePopover: { weakHost?.closePopover() }
                 )

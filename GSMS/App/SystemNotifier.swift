@@ -45,6 +45,11 @@ protocol NotificationDelivering: AnyObject {
     func requestAuthorizationIfNeeded() async
     func notifyIfEligible(_ request: NotificationCandidate) async
     func clearDelivered(for conversationID: ConversationID) async
+    func applicationLockChanged(_ isLocked: Bool) async
+}
+
+extension NotificationDelivering {
+    func applicationLockChanged(_ isLocked: Bool) async {}
 }
 
 @MainActor
@@ -55,6 +60,13 @@ protocol NotificationCenterClient: AnyObject {
     func add(_ request: UNNotificationRequest) async throws
     func deliveredNotificationIDs(matchingThreadID threadID: String) async -> [String]
     func removeDeliveredNotifications(withIdentifiers identifiers: [String])
+    func removeAllDeliveredNotifications()
+    func removeAllPendingNotificationRequests()
+}
+
+extension NotificationCenterClient {
+    func removeAllDeliveredNotifications() {}
+    func removeAllPendingNotificationRequests() {}
 }
 
 @MainActor
@@ -95,12 +107,21 @@ private final class UserNotificationCenterAdapter: NotificationCenterClient {
     func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
+
+    func removeAllDeliveredNotifications() {
+        center.removeAllDeliveredNotifications()
+    }
+
+    func removeAllPendingNotificationRequests() {
+        center.removeAllPendingNotificationRequests()
+    }
 }
 
 @MainActor
 final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotificationCenterDelegate {
     static let messageCategoryID = "GSMS_MESSAGE"
     static let otpCategoryID = "GSMS_MESSAGE_OTP"
+    static let lockedCategoryID = "GSMS_LOCKED_MESSAGE"
     static let replyActionID = "GSMS_REPLY"
     static let markReadActionID = "GSMS_MARK_READ"
     static let copyOTPActionID = "GSMS_COPY_OTP"
@@ -110,6 +131,8 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
     private let onQuickReply: (@MainActor (ConversationID, String) async -> Void)?
     private let onMarkRead: (@MainActor (ConversationID) async -> Void)?
     private let onCopyOTP: (@MainActor (String) -> Void)?
+    private let isAppLocked: @MainActor () -> Bool
+    private let onOpenApp: (@MainActor () -> Void)?
     private var didRegisterCategories = false
     private var didRequestAuth = false
 
@@ -121,7 +144,9 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
         onSelectConversation: @escaping @MainActor (ConversationID) -> Void,
         onQuickReply: (@MainActor (ConversationID, String) async -> Void)? = nil,
         onMarkRead: (@MainActor (ConversationID) async -> Void)? = nil,
-        onCopyOTP: (@MainActor (String) -> Void)? = nil
+        onCopyOTP: (@MainActor (String) -> Void)? = nil,
+        isAppLocked: @escaping @MainActor () -> Bool = { false },
+        onOpenApp: (@MainActor () -> Void)? = nil
     ) {
         let adapter = UserNotificationCenterAdapter()
         self.init(
@@ -129,7 +154,9 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
             onSelectConversation: onSelectConversation,
             onQuickReply: onQuickReply,
             onMarkRead: onMarkRead,
-            onCopyOTP: onCopyOTP
+            onCopyOTP: onCopyOTP,
+            isAppLocked: isAppLocked,
+            onOpenApp: onOpenApp
         )
         adapter.setDelegate(self)
     }
@@ -139,13 +166,17 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
         onSelectConversation: @escaping @MainActor (ConversationID) -> Void,
         onQuickReply: (@MainActor (ConversationID, String) async -> Void)? = nil,
         onMarkRead: (@MainActor (ConversationID) async -> Void)? = nil,
-        onCopyOTP: (@MainActor (String) -> Void)? = nil
+        onCopyOTP: (@MainActor (String) -> Void)? = nil,
+        isAppLocked: @escaping @MainActor () -> Bool = { false },
+        onOpenApp: (@MainActor () -> Void)? = nil
     ) {
         self.center = center
         self.onSelectConversation = onSelectConversation
         self.onQuickReply = onQuickReply
         self.onMarkRead = onMarkRead
         self.onCopyOTP = onCopyOTP
+        self.isAppLocked = isAppLocked
+        self.onOpenApp = onOpenApp
         super.init()
     }
 
@@ -170,28 +201,43 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
     }
 
     func notifyIfEligible(_ request: NotificationCandidate) async {
-        guard Self.shouldDeliver(request) else { return }
+        let locked = isAppLocked()
+        let shouldDeliver = locked
+            ? !request.isOld
+                && !request.message.isOutgoing
+                && !request.message.isTombstone
+                && !request.isMuted
+            : Self.shouldDeliver(request)
+        guard shouldDeliver else { return }
         registerCategoriesIfNeeded()
 
         let content = UNMutableNotificationContent()
-        content.title = request.conversationTitle
-        content.body = notificationBody(for: request.message)
+        content.title = locked ? "GSMS" : request.conversationTitle
+        content.body = locked ? "New message received" : notificationBody(for: request.message)
         content.sound = request.playSound ? .default : nil
-        content.threadIdentifier = request.message.conversationID.rawValue
-        content.categoryIdentifier = request.otpCode == nil ? Self.messageCategoryID : Self.otpCategoryID
-        var info: [String: String] = ["conversationID": request.message.conversationID.rawValue]
-        if let otpCode = request.otpCode {
-            info["otpCode"] = otpCode
+        content.threadIdentifier = locked ? Self.lockedCategoryID : request.message.conversationID.rawValue
+        content.categoryIdentifier = locked
+            ? Self.lockedCategoryID
+            : (request.otpCode == nil ? Self.messageCategoryID : Self.otpCategoryID)
+        if !locked {
+            var info: [String: String] = ["conversationID": request.message.conversationID.rawValue]
+            if let otpCode = request.otpCode {
+                info["otpCode"] = otpCode
+            }
+            content.userInfo = info
         }
-        content.userInfo = info
 
+        let notificationID = locked ? UUID().uuidString : request.message.id.rawValue
         let item = UNNotificationRequest(
-            identifier: request.message.id.rawValue,
+            identifier: notificationID,
             content: content,
             trigger: nil
         )
         do {
             try await center.add(item)
+            if locked != isAppLocked() {
+                center.removeDeliveredNotifications(withIdentifiers: [notificationID])
+            }
             notificationLog.notice("Delivered message notification banner")
         } catch {
             let safe = Redaction.scrub(error.localizedDescription)
@@ -205,7 +251,21 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
         center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
+    func applicationLockChanged(_ isLocked: Bool) async {
+        if isLocked {
+            center.removeAllDeliveredNotifications()
+            center.removeAllPendingNotificationRequests()
+        } else {
+            let ids = await center.deliveredNotificationIDs(matchingThreadID: Self.lockedCategoryID)
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
+    }
+
     func handleNotificationResponse(userInfo: [AnyHashable: Any]) {
+        if isAppLocked() {
+            onOpenApp?()
+            return
+        }
         guard let rawID = userInfo["conversationID"] as? String, !rawID.isEmpty else { return }
         onSelectConversation(ConversationID(rawValue: rawID))
     }
@@ -215,6 +275,12 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
         userInfo: [AnyHashable: Any],
         inputText: String?
     ) async {
+        if isAppLocked() {
+            if identifier == UNNotificationDefaultActionIdentifier {
+                onOpenApp?()
+            }
+            return
+        }
         let rawConvID = userInfo["conversationID"] as? String
         let rawOTP = userInfo["otpCode"] as? String
 
@@ -316,6 +382,12 @@ final class SystemNotifier: NSObject, NotificationDelivering, UNUserNotification
             intentIdentifiers: [],
             options: [.customDismissAction]
         )
-        center.setNotificationCategories([standard, otp])
+        let locked = UNNotificationCategory(
+            identifier: Self.lockedCategoryID,
+            actions: [],
+            intentIdentifiers: [],
+            options: [.customDismissAction]
+        )
+        center.setNotificationCategories([standard, otp, locked])
     }
 }

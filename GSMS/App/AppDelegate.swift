@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     weak var store: ChatStore?
     var openMainWindowHandler: (@MainActor () -> Void)?
     private weak var mainWindow: NSWindow?
+    private var appLock: AppLockController?
     private var isExplicitQuit = false
     private var menuBarController: MenuBarController?
     private var hotKeyManager: GlobalHotKeyManager?
@@ -15,14 +16,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    func configurePhase2Accessories(store: ChatStore) {
+    func configurePhase2Accessories(store: ChatStore, appLock: AppLockController) {
         self.store = store
+        self.appLock = appLock
+        appLock.onLockChanged = { [weak self, weak store] isLocked in
+            if isLocked {
+                store?.clearOTPClipboardAndBanner()
+            }
+            Task { await store?.notifier?.applicationLockChanged(isLocked) }
+            self?.syncMenuBarAndHotKey()
+        }
+        if appLock.isLocked {
+            Task { await store.notifier?.applicationLockChanged(true) }
+        }
+        syncAppLockActivity()
         guard !isTestHost else { return }
         store.preferences.onAccessoryPreferencesChanged = { [weak self] in
             self?.syncMenuBarAndHotKey()
         }
         if menuBarController == nil {
-            menuBarController = MenuBarController(store: store) { [weak self, weak store] conversationID in
+            menuBarController = MenuBarController(store: store, appLock: appLock) { [weak self, weak store] conversationID in
                 self?.showMainWindow()
                 if let conversationID {
                     Task { await store?.selectConversation(conversationID) }
@@ -41,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !isTestHost, let store else { return }
         menuBarController?.sync(
             showMenuBarItem: store.preferences.showMenuBarItem,
-            unreadCount: store.conversationsModel.totalUnreadCount
+            unreadCount: appLock?.isLocked == true ? 0 : store.conversationsModel.totalUnreadCount
         )
         hotKeyManager?.setEnabled(store.preferences.globalHotKeyEnabled)
     }
@@ -50,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let window = mainWindow, NSApp.isActive, window.isVisible, window.isKeyWindow {
             window.orderOut(nil)
             store?.windowVisibilityChanged(false)
+            syncAppLockActivity()
         } else {
             showMainWindow()
         }
@@ -64,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.delegate = self
             store?.windowVisibilityChanged(window.isVisible)
             syncFocusState()
+            syncAppLockActivity()
         }
     }
 
@@ -82,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         store?.windowVisibilityChanged(true)
         syncFocusState()
+        syncAppLockActivity()
     }
 
     static func shouldHideOnClose(
@@ -101,10 +117,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             hideWindowOnClose: store?.preferences.hideWindowOnClose ?? true
         )
         store?.windowVisibilityChanged(false)
+        syncAppLockActivity()
         guard shouldHide else {
             return true
         }
         sender.orderOut(nil)
+        syncAppLockActivity()
         return false
     }
 
@@ -112,30 +130,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         store?.windowVisibilityChanged(true)
         syncFocusState()
+        syncAppLockActivity()
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         syncFocusState()
+        syncAppLockActivity()
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         store?.windowVisibilityChanged(false)
+        syncAppLockActivity()
     }
 
     func windowDidDeminiaturize(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         store?.windowVisibilityChanged(true)
         syncFocusState()
+        syncAppLockActivity()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         syncFocusState()
+        syncAppLockActivity()
     }
 
     func applicationDidResignActive(_ notification: Notification) {
         syncFocusState()
+        syncAppLockActivity()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        store?.windowVisibilityChanged(false)
+        syncAppLockActivity()
     }
 
     func applicationShouldHandleReopen(
@@ -157,7 +187,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store?.appFocusChanged(isActiveAndKey)
     }
 
+    private func syncAppLockActivity() {
+        appLock?.updateActivity(
+            appIsActive: NSApp.isActive,
+            mainWindowIsVisible: mainWindow?.isVisible ?? false,
+            mainWindowIsKey: mainWindow?.isKeyWindow ?? false
+        )
+    }
+
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard appLock?.isLocked != true else { return nil }
         guard let store, case .paired = store.pairingPhase else { return nil }
         let items = DockBadgeCoordinator.buildDockMenuModel(
             from: store.conversationsModel.all,
@@ -180,6 +219,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if appLock?.isConfigured == true {
+            store?.clearOTPClipboardAndBanner()
+        }
         hotKeyManager?.unregister()
         menuBarController?.detach()
     }

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MainWorkspaceView: View {
     @Bindable var store: ChatStore
+    @Bindable var appLock: AppLockController
 
     var body: some View {
         NavigationSplitView {
@@ -38,6 +39,14 @@ struct MainWorkspaceView: View {
         }
         .toolbar {
             ToolbarItemGroup {
+                Button {
+                    appLock.lockNow()
+                } label: {
+                    Label("Lock GSMS", systemImage: "lock.fill")
+                }
+                .disabled(!appLock.isConfigured || appLock.isLocked)
+                .help("Lock GSMS (⌘L)")
+
                 Button {
                     store.isPresentingNewConversation = true
                 } label: {

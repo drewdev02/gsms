@@ -5,8 +5,20 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var store: ChatStore
+    @Bindable var appLock: AppLockController
 
     var body: some View {
+        Group {
+            if appLock.isLocked {
+                AppLockScreen(appLock: appLock, store: store)
+            } else {
+                settingsTabs
+            }
+        }
+        .frame(width: 560, height: 440)
+    }
+
+    private var settingsTabs: some View {
         TabView {
             GeneralSettingsTab(preferences: store.preferences)
                 .tabItem {
@@ -28,12 +40,16 @@ struct SettingsView: View {
                     Label("Account", systemImage: "person.crop.circle")
                 }
 
+            AppLockSettingsTab(appLock: appLock)
+                .tabItem {
+                    Label("Privacy & Security", systemImage: "lock.shield")
+                }
+
             DiagnosticsSettingsTab(store: store)
                 .tabItem {
                     Label("Diagnostics", systemImage: "stethoscope")
                 }
         }
-        .frame(width: 520, height: 390)
     }
 }
 

@@ -7,6 +7,7 @@ import SwiftUI
 struct GSMSApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store: ChatStore
+    @State private var appLock: AppLockController
     private let isTestHost: Bool
 
     init() {
@@ -36,11 +37,13 @@ struct GSMSApp: App {
             runningInTests
             ? "com.gsms.tests.app.\(ProcessInfo.processInfo.processIdentifier)"
             : "com.gsms.demo"
-        let preferences = AppPreferences(
-            defaults: isDemo
-                ? (UserDefaults(suiteName: demoDefaultsSuite) ?? .standard)
-                : .standard
-        )
+        let appDefaults = isDemo
+            ? (UserDefaults(suiteName: demoDefaultsSuite) ?? .standard)
+            : .standard
+        let preferences = AppPreferences(defaults: appDefaults)
+        let appLock = (isDemo || runningInTests)
+            ? AppLockController.isolated(defaults: appDefaults)
+            : AppLockController(defaults: appDefaults)
 
         let createdStore = ChatStore(
             backend: backend,
@@ -51,13 +54,14 @@ struct GSMSApp: App {
             preferences: preferences
         )
         if !runningInTests {
-            createdStore.notifier = Self.makeNotifier(for: createdStore)
+            createdStore.notifier = Self.makeNotifier(for: createdStore, appLock: appLock)
         }
 
         _store = State(initialValue: createdStore)
+        _appLock = State(initialValue: appLock)
     }
 
-    private static func makeNotifier(for store: ChatStore) -> SystemNotifier {
+    private static func makeNotifier(for store: ChatStore, appLock: AppLockController) -> SystemNotifier {
         SystemNotifier(
             onSelectConversation: { [weak store] conversationID in
                 Task { @MainActor in
@@ -75,13 +79,20 @@ struct GSMSApp: App {
                 }
             },
             onQuickReply: { [weak store] conversationID, replyText in
+                guard !appLock.isLocked else { return }
                 await store?.sendQuickReply(text: replyText, to: conversationID)
             },
             onMarkRead: { [weak store] conversationID in
+                guard !appLock.isLocked else { return }
                 await store?.markConversationReadIfNeeded(conversationID)
             },
             onCopyOTP: { [weak store] code in
+                guard !appLock.isLocked else { return }
                 store?.copyOTPToPasteboard(code)
+            },
+            isAppLocked: { appLock.isLocked },
+            onOpenApp: {
+                (NSApp.delegate as? AppDelegate)?.showMainWindow()
             }
         )
     }
@@ -89,8 +100,10 @@ struct GSMSApp: App {
     var body: some Scene {
         Window("GSMS", id: "main") {
             Group {
-                if case .paired = store.pairingPhase {
-                    MainWorkspaceView(store: store)
+                if appLock.isLocked {
+                    AppLockScreen(appLock: appLock, store: store)
+                } else if case .paired = store.pairingPhase {
+                    MainWorkspaceView(store: store, appLock: appLock)
                 } else {
                     SignInPairingView(flow: store.signInFlow)
                 }
@@ -108,13 +121,16 @@ struct GSMSApp: App {
                 }
             }
             .task {
-                appDelegate.configurePhase2Accessories(store: store)
-                updateDockBadge(count: store.conversationsModel.totalUnreadCount)
+                appDelegate.configurePhase2Accessories(store: store, appLock: appLock)
+                updateDockBadge(count: appLock.isLocked ? 0 : store.conversationsModel.totalUnreadCount)
                 await store.start()
             }
             .onChange(of: store.conversationsModel.totalUnreadCount) { _, newCount in
-                updateDockBadge(count: newCount)
+                updateDockBadge(count: appLock.isLocked ? 0 : newCount)
                 appDelegate.syncMenuBarAndHotKey()
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                updateDockBadge(count: isLocked ? 0 : store.conversationsModel.totalUnreadCount)
             }
             .onChange(of: store.preferences.showMenuBarItem) { _, _ in
                 appDelegate.syncMenuBarAndHotKey()
@@ -129,7 +145,7 @@ struct GSMSApp: App {
         .defaultSize(width: 1040, height: 680)
 
         Settings {
-            SettingsView(store: store)
+            SettingsView(store: store, appLock: appLock)
                 .preferredColorScheme(store.preferences.appearanceMode.colorScheme)
         }
     }
@@ -142,7 +158,7 @@ struct GSMSApp: App {
                 store.isPresentingNewConversation = true
             }
             .keyboardShortcut("n", modifiers: .command)
-            .disabled(!isPaired)
+            .disabled(!canAccessWorkspace)
         }
 
         CommandMenu("Conversations") {
@@ -169,6 +185,14 @@ struct GSMSApp: App {
         CommandMenu("Navigate") {
             navigateMenuItems
         }
+
+        CommandMenu("Privacy") {
+            Button("Lock GSMS") {
+                appLock.lockNow()
+            }
+            .keyboardShortcut("l", modifiers: .command)
+            .disabled(!appLock.isConfigured || appLock.isLocked)
+        }
     }
 
     @ViewBuilder
@@ -177,19 +201,19 @@ struct GSMSApp: App {
             Task { await store.refreshConversations() }
         }
         .keyboardShortcut("r", modifiers: .command)
-        .disabled(!isPaired || store.isSyncing)
+        .disabled(!canAccessWorkspace || store.isSyncing)
 
         Button("Mark Selected as Read") {
             guard let id = store.selectedConversationID else { return }
             Task { await store.markConversationReadIfNeeded(id) }
         }
         .keyboardShortcut("r", modifiers: [.command, .shift])
-        .disabled(!isPaired || store.selectedConversationID == nil)
+        .disabled(!canAccessWorkspace || store.selectedConversationID == nil)
 
         Button("Mark All as Read") {
             Task { await store.markAllConversationsRead() }
         }
-        .disabled(!isPaired || store.conversationsModel.totalUnreadCount == 0)
+        .disabled(!canAccessWorkspace || store.conversationsModel.totalUnreadCount == 0)
 
         Divider()
 
@@ -198,7 +222,7 @@ struct GSMSApp: App {
             Task { await store.toggleArchive(for: id) }
         }
         .keyboardShortcut("e", modifiers: .command)
-        .disabled(!isPaired || store.selectedConversationID == nil)
+        .disabled(!canAccessWorkspace || store.selectedConversationID == nil)
 
         Divider()
 
@@ -210,7 +234,7 @@ struct GSMSApp: App {
                 Task { await store.selectConversation(targetID) }
             }
             .keyboardShortcut(KeyEquivalent(Character("\(slot)")), modifiers: .command)
-            .disabled(!isPaired || store.conversationsModel.filtered.count < slot)
+            .disabled(!canAccessWorkspace || store.conversationsModel.filtered.count < slot)
         }
     }
 
@@ -221,7 +245,7 @@ struct GSMSApp: App {
             store.isPresentingQuickSwitcher.toggle()
         }
         .keyboardShortcut("k", modifiers: .command)
-        .disabled(!isPaired)
+        .disabled(!canAccessWorkspace)
 
         Divider()
 
@@ -229,19 +253,23 @@ struct GSMSApp: App {
             store.isPresentingTimelineSearch = true
         }
         .keyboardShortcut("f", modifiers: .command)
-        .disabled(!isPaired || store.selectedConversationID == nil)
+        .disabled(!canAccessWorkspace || store.selectedConversationID == nil)
 
         Button("Find Next Match") {
             store.timelineSearchNextTrigger += 1
         }
         .keyboardShortcut("g", modifiers: .command)
-        .disabled(!isPaired || !store.isPresentingTimelineSearch)
+        .disabled(!canAccessWorkspace || !store.isPresentingTimelineSearch)
 
         Button("Find Previous Match") {
             store.timelineSearchPreviousTrigger += 1
         }
         .keyboardShortcut("g", modifiers: [.command, .shift])
-        .disabled(!isPaired || !store.isPresentingTimelineSearch)
+        .disabled(!canAccessWorkspace || !store.isPresentingTimelineSearch)
+    }
+
+    private var canAccessWorkspace: Bool {
+        isPaired && !appLock.isLocked
     }
 
     private var isPaired: Bool {

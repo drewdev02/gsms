@@ -60,8 +60,16 @@ extension ChatStore {
     }
 
     func resetPhase2OnSignOut() {
+        clearOTPClipboardAndBanner()
+    }
+
+    func clearOTPClipboardAndBanner() {
         otpClearTask?.cancel()
         otpClearTask = nil
+        if let lastCopiedOTP {
+            pasteboard.clearIfCurrentMatches(lastCopiedOTP)
+        }
+        lastCopiedOTP = nil
         setOTPBanner(detection: nil, visible: false)
     }
 
@@ -69,6 +77,7 @@ extension ChatStore {
         let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         pasteboard.setString(cleaned)
+        lastCopiedOTP = cleaned
         setOTPBanner(detection: OTPDetection(code: cleaned, confidence: .high), visible: true)
 
         otpClearTask?.cancel()
@@ -85,6 +94,9 @@ extension ChatStore {
             try? await Task.sleep(for: effectiveDelay)
             guard let self, !Task.isCancelled else { return }
             self.pasteboard.clearIfCurrentMatches(cleaned)
+            if self.lastCopiedOTP == cleaned {
+                self.lastCopiedOTP = nil
+            }
             if self.latestOTP?.code == cleaned {
                 self.setOTPBanner(detection: nil, visible: false)
             }

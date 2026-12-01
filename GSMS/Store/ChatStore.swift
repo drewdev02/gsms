@@ -61,6 +61,7 @@ final class ChatStore {
     @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
     @ObservationIgnored var renewalTask: Task<Void, Never>?
     @ObservationIgnored var otpClearTask: Task<Void, Never>?
+    @ObservationIgnored var lastCopiedOTP: String?
     @ObservationIgnored var otpClearDelayOverride: Duration?
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored var hasCompletedInitialSync = false

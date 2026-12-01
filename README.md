@@ -57,9 +57,11 @@ Launch the `GSMS` target with `-uiTestingDemo -uiTestingPaired` (and optionally 
 | **Pairing & Sync** | Gaia Google sign-in with emoji verification, QR code fallback, instant launch cache (`LaunchSnapshotStore`), connection health banner, Dual-SIM selection, and RCS sending |
 | **Conversations & Timeline** | Native `NavigationSplitView` workspace, quote replies, emoji reactions, message forwarding, message deletion, typing indicators, opt-in link previews, and macOS Contacts enrichment |
 | **Rich Media & Voice** | Encrypted attachment upload/download with bounded local cache (`MediaCacheStore`), Quick Look preview, drag-and-drop, image paste, drag-out, inline audio player, and AAC voice note recording |
-| **macOS Integration** | `UNUserNotificationCenter` banners with inline Quick Reply & Mark as Read, Dock unread badge & menu, hide-window-on-close lifecycle, Menu Bar unread popover, and global toggle hotkey (`⌘⇧M`) |
+| **macOS Integration** | `UNUserNotificationCenter` banners with inline Quick Reply & Mark as Read, Dock unread badge & menu, hide-window-on-close lifecycle, Menu Bar unread popover, global toggle hotkey (`⌘⇧M`), and local password lock with optional Touch ID and auto-lock |
 | **2FA / OTP** | Bilingual OTP detection (`OTPDetector`), toast banner, notification "Copy Code" action, and optional auto-copy with configurable clipboard auto-clear |
 | **Appearance & Diagnostics** | Native Settings (`⌘,`), System/Light/Dark appearance, Comfortable/Compact density, dynamic text zoom, Launch at Login, and redacted connection diagnostics |
+
+The local app lock protects GSMS screens and notification actions while locked. The launch message snapshot remains a local JSON cache and is not encrypted by the app lock.
 
 ## Keyboard Shortcuts
 
@@ -72,6 +74,7 @@ Launch the `GSMS` target with `-uiTestingDemo -uiTestingPaired` (and optionally 
 | `⌘R` | Reload conversations |
 | `⇧⌘R` | Mark selected conversation as read |
 | `⌘E` | Archive / Unarchive conversation |
+| `⌘L` | Lock GSMS (when a local password is set) |
 | `⌘+` / `⌘-` / `⌘0` | Increase / Decrease / Reset text size |
 | `⌘⇧M` | Toggle main window globally (when enabled in Settings) |
 | `⌘,` | Open Settings |

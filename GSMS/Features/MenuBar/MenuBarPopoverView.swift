@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MenuBarPopoverView: View {
     @Bindable var store: ChatStore
+    @Bindable var appLock: AppLockController
     let onOpenMainWindow: (ConversationID?) -> Void
     let onClosePopover: () -> Void
 
@@ -37,35 +38,56 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            headerRow
-
-            if let detection = store.latestOTP {
-                otpCopyBar(code: detection.code)
-            }
-
-            Divider()
-
-            if !isPaired {
-                VStack(spacing: 10) {
-                    Text("Pair your Android phone in GSMS to read and reply from the menu bar.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Button("Open GSMS") {
-                        onOpenMainWindow(nil)
-                        onClosePopover()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if appLock.isLocked {
+                lockedContent
             } else {
-                conversationList
+                headerRow
+
+                if let detection = store.latestOTP {
+                    otpCopyBar(code: detection.code)
+                }
+
                 Divider()
-                quickReplySection
+
+                if !isPaired {
+                    VStack(spacing: 10) {
+                        Text("Pair your Android phone in GSMS to read and reply from the menu bar.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("Open GSMS") {
+                            onOpenMainWindow(nil)
+                            onClosePopover()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    conversationList
+                    Divider()
+                    quickReplySection
+                }
             }
         }
         .padding(12)
         .frame(width: 340, height: 390)
+    }
+
+    private var lockedContent: some View {
+        VStack(spacing: 12) {
+            Label("GSMS is Locked", systemImage: "lock.fill")
+                .font(.headline)
+            Text("Unlock GSMS to view messages and verification codes.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Unlock GSMS") {
+                onOpenMainWindow(nil)
+                onClosePopover()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var headerRow: some View {
@@ -194,6 +216,7 @@ struct MenuBarPopoverView: View {
         guard !draft.isEmpty else { return }
         quickReplyText = ""
         Task {
+            guard !appLock.isLocked else { return }
             await store.sendQuickReply(text: draft, to: targetID)
         }
     }
