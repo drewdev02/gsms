@@ -4,6 +4,14 @@ A native macOS client for Google Messages (SMS, MMS, and RCS) built with SwiftUI
 
 GSMS renders conversations, media, notifications, and system integrations natively on macOS instead of wrapping `messages.google.com` in a web view. `WKWebView` is used only inside an isolated sign-in sheet to capture Google authentication cookies for Gaia pairing.
 
+![GSMS main workspace showing RCS conversations, quote replies, image attachments, reactions, and Dual-SIM composer](Screenshots/home.png)
+
+| Group RCS & attachments, in dark mode | Starting a new conversation |
+| --- | --- |
+| ![Group RCS conversation with PDF attachment and reactions in dark mode](Screenshots/dark-group.png) | ![New Conversation sheet with macOS Contacts picker](Screenshots/new-conversation.png) |
+| **SMS & 2FA verification threads** | **Native Gaia & QR pairing** |
+| ![SMS thread with bank verification code](Screenshots/sms-otp.png) | ![GSMS sign-in and pairing screen with app icon](Screenshots/pairing.png) |
+
 ## Quick Start
 
 ### Prerequisites

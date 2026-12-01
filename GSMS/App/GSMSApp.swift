@@ -15,15 +15,30 @@ struct GSMSApp: App {
         let isDemo = runningInTests || CommandLine.arguments.contains("-uiTestingDemo")
         let initiallyPaired = CommandLine.arguments.contains("-uiTestingPaired")
         let longHistory = CommandLine.arguments.contains("-uiTestingLongHistory")
-        let backend: any MessagesBackend = isDemo
+        let backend: any MessagesBackend =
+            isDemo
             ? FakeBackend(initiallyPaired: initiallyPaired, longHistory: longHistory)
             : LibGMBackend()
-        let snapshotStore: LaunchSnapshotStore? = runningInTests ? nil : LaunchSnapshotStore()
-        let contactsResolver: (any ContactsResolving)? = runningInTests ? nil : MacContactsResolver()
+        let snapshotStore: LaunchSnapshotStore? = isDemo ? nil : LaunchSnapshotStore()
+        let mediaCacheStore: MediaCacheStore? =
+            if runningInTests {
+                nil
+            } else if isDemo {
+                MediaCacheStore(
+                    directoryURL: FileManager.default.temporaryDirectory
+                        .appendingPathComponent("gsms-demo-media", isDirectory: true)
+                )
+            } else {
+                nil
+            }
+        let contactsResolver: (any ContactsResolving)? = isDemo ? nil : MacContactsResolver()
+        let demoDefaultsSuite =
+            runningInTests
+            ? "com.gsms.tests.app.\(ProcessInfo.processInfo.processIdentifier)"
+            : "com.gsms.demo"
         let preferences = AppPreferences(
-            defaults: runningInTests
-                ? (UserDefaults(suiteName: "com.gsms.tests.app.\(ProcessInfo.processInfo.processIdentifier)")
-                    ?? .standard)
+            defaults: isDemo
+                ? (UserDefaults(suiteName: demoDefaultsSuite) ?? .standard)
                 : .standard
         )
 
@@ -31,6 +46,7 @@ struct GSMSApp: App {
             backend: backend,
             browser: WebViewSignIn(),
             snapshotStore: snapshotStore,
+            mediaCacheStore: mediaCacheStore,
             contactsResolver: contactsResolver,
             preferences: preferences
         )
@@ -110,6 +126,7 @@ struct GSMSApp: App {
         .commands {
             appCommands
         }
+        .defaultSize(width: 1040, height: 680)
 
         Settings {
             SettingsView(store: store)
