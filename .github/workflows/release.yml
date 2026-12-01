@@ -1,0 +1,193 @@
+name: Release DMG
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0). Leave empty to build a DMG artifact without publishing a Release.'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: 'Mark GitHub Release as prerelease'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - name: Environment
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            CREATE_RELEASE="true"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+            CREATE_RELEASE="true"
+          else
+            TAG="dev-${GITHUB_RUN_NUMBER}"
+            CREATE_RELEASE="false"
+          fi
+
+          RAW_VERSION="${TAG#v}"
+          if [[ "$RAW_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            MARKETING_VERSION="$RAW_VERSION"
+          else
+            MARKETING_VERSION="0.1.0"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "marketing_version=$MARKETING_VERSION" >> "$GITHUB_OUTPUT"
+          echo "create_release=$CREATE_RELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Install XcodeGen and SwiftLint
+        run: brew install xcodegen swiftlint
+
+      - name: Lint
+        run: swiftlint lint --quiet --reporter github-actions-logging
+
+      - name: GSMSKit tests
+        run: swift test --package-path GSMSKit
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - uses: actions/cache@v4
+        with:
+          path: build/spm
+          key: spm-${{ hashFiles('GSMSKit/Package.swift', 'GSMSKit/Package.resolved', 'GSMSKit/Vendor/swift-gmessages/Package.resolved') }}
+
+      - name: App unit tests
+        run: |
+          xcodebuild test \
+            -project GSMS.xcodeproj \
+            -scheme GSMS \
+            -destination 'platform=macOS' \
+            -only-testing:GSMSTests \
+            -derivedDataPath build/dd \
+            -clonedSourcePackagesDirPath build/spm \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Import Developer ID certificate (optional)
+        id: signing
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: |
+          if [[ -n "$P12_BASE64" && -n "$P12_PASSWORD" && -n "$SIGN_IDENTITY" ]]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/gsms-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+            rm -f "$RUNNER_TEMP/cert.p12"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "keychain_path=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Release app
+        env:
+          SIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: |
+          EXTRA_ARGS=()
+          if [[ "${{ steps.signing.outputs.enabled }}" == "true" ]]; then
+            EXTRA_ARGS+=("CODE_SIGN_IDENTITY=$SIGN_IDENTITY" "OTHER_CODE_SIGN_FLAGS=--timestamp")
+          fi
+          xcodebuild build \
+            -project GSMS.xcodeproj \
+            -scheme GSMS \
+            -configuration Release \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/dd \
+            -clonedSourcePackagesDirPath build/spm \
+            MARKETING_VERSION="${{ steps.meta.outputs.marketing_version }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Package DMG
+        run: |
+          mkdir -p dist
+          ./scripts/package-dmg.sh \
+            "build/dd/Build/Products/Release/GSMS.app" \
+            "dist/GSMS-${{ steps.meta.outputs.version }}-macOS.dmg"
+
+      - name: Notarize DMG (optional)
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_PASSWORD" ]]; then
+            DMG_PATH="dist/GSMS-${{ steps.meta.outputs.version }}-macOS.dmg"
+            xcrun notarytool submit "$DMG_PATH" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --wait
+            xcrun stapler staple "$DMG_PATH"
+            (cd dist && shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$DMG_PATH").sha256")
+          fi
+
+      - name: Cleanup signing keychain
+        if: always() && steps.signing.outputs.enabled == 'true'
+        run: security delete-keychain "${{ steps.signing.outputs.keychain_path }}" || true
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GSMS-${{ steps.meta.outputs.version }}-macOS
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.create_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          PRERELEASE_FLAG=()
+          if [[ "${{ inputs.prerelease }}" == "true" ]]; then
+            PRERELEASE_FLAG+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.dmg dist/*.sha256 --clobber
+          else
+            gh release create "$TAG" dist/*.dmg dist/*.sha256 \
+              --title "GSMS $TAG" \
+              --generate-notes \
+              "${PRERELEASE_FLAG[@]}"
+          fi

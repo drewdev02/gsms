@@ -120,6 +120,19 @@ swiftlint
 xcrun swift-format lint --recursive GSMS GSMSTests GSMSKit/Sources GSMSKit/Tests
 ```
 
+## Releases & CI/CD
+
+- **CI ([`ci.yml`](.github/workflows/ci.yml)):** Runs SwiftLint, `GSMSKit` package tests, `xcodegen generate`, and `GSMSTests` on every push and pull request using GitHub's `xcode-27` runner.
+- **Release DMG ([`release.yml`](.github/workflows/release.yml)):** Builds a `Release` app bundle, packages `GSMS-<version>-macOS.dmg` + `.sha256` via [`scripts/package-dmg.sh`](scripts/package-dmg.sh), uploads workflow artifacts, and publishes a GitHub Release when pushing a `v*` tag (or running via `workflow_dispatch`).
+  - Without signing secrets, releases use ad-hoc signing (`CODE_SIGN_IDENTITY="-"`).
+  - Add `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, and `MACOS_CODESIGN_IDENTITY` (plus `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD` for notarization) in repository secrets to ship Developer ID signed and notarized `.dmg` builds.
+
+To package a `.dmg` locally after building `Release`:
+
+```bash
+./scripts/package-dmg.sh path/to/GSMS.app dist/GSMS-0.1.0-macOS.dmg
+```
+
 ## License & Acknowledgments
 
 GSMS is licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
