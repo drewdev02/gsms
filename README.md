@@ -1,0 +1,121 @@
+# GSMS
+
+A native macOS client for Google Messages (SMS, MMS, and RCS) built with SwiftUI, AppKit, and [`swift-gmessages`](https://github.com/mweinbach/swift-gmessages) (`LibGM`).
+
+GSMS renders conversations, media, notifications, and system integrations natively on macOS instead of wrapping `messages.google.com` in a web view. `WKWebView` is used only inside an isolated sign-in sheet to capture Google authentication cookies for Gaia pairing.
+
+## Quick Start
+
+### Prerequisites
+
+- **macOS 15.0+** (Sequoia or later)
+- **Xcode 27+** with Swift 6 (`SWIFT_STRICT_CONCURRENCY = complete`)
+- **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** (`brew install xcodegen`)
+
+### Build & Run
+
+`GSMS.xcodeproj` is generated from `project.yml` and ignored by Git.
+
+```bash
+git clone https://github.com/drewdev02/gsms.git
+cd gsms
+xcodegen generate
+open GSMS.xcodeproj
+```
+
+Select the **GSMS** scheme in Xcode and run (`⌘R`), or build from the command line:
+
+```bash
+xcodebuild build -project GSMS.xcodeproj -scheme GSMS -destination 'platform=macOS'
+```
+
+#### Offline Demo Mode
+
+Launch the `GSMS` target with `-uiTestingDemo -uiTestingPaired` (and optionally `-uiTestingLongHistory`) in your scheme arguments to run against the in-memory `FakeBackend` without pairing a phone.
+
+### Pairing Your Phone
+
+1. Launch **GSMS** and sign in with your Google Account to pair via **Gaia emoji confirmation** (recommended), or switch to **QR code pairing**.
+2. Grant **Contacts** and **Notifications** permissions when prompted for contact name/avatar resolution and interactive banners.
+3. Grant **Microphone** access if you choose to record voice messages.
+
+> [!NOTE]
+> Like Google Messages for Web, GSMS bridges SMS/MMS/RCS through your paired Android phone, which must remain connected to the internet.
+
+## Features
+
+| Area | Capabilities |
+| --- | --- |
+| **Pairing & Sync** | Gaia Google sign-in with emoji verification, QR code fallback, instant launch cache (`LaunchSnapshotStore`), connection health banner, Dual-SIM selection, and RCS sending |
+| **Conversations & Timeline** | Native `NavigationSplitView` workspace, quote replies, emoji reactions, message forwarding, message deletion, typing indicators, opt-in link previews, and macOS Contacts enrichment |
+| **Rich Media & Voice** | Encrypted attachment upload/download with bounded local cache (`MediaCacheStore`), Quick Look preview, drag-and-drop, image paste, drag-out, inline audio player, and AAC voice note recording |
+| **macOS Integration** | `UNUserNotificationCenter` banners with inline Quick Reply & Mark as Read, Dock unread badge & menu, hide-window-on-close lifecycle, Menu Bar unread popover, and global toggle hotkey (`⌘⇧M`) |
+| **2FA / OTP** | Bilingual OTP detection (`OTPDetector`), toast banner, notification "Copy Code" action, and optional auto-copy with configurable clipboard auto-clear |
+| **Appearance & Diagnostics** | Native Settings (`⌘,`), System/Light/Dark appearance, Comfortable/Compact density, dynamic text zoom, Launch at Login, and redacted connection diagnostics |
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘N` | New conversation |
+| `⌘K` | Quick Switcher |
+| `⌘1` – `⌘9` | Jump to conversation 1–9 |
+| `⌘F` | Find in conversation (`⌘G` / `⇧⌘G` for next / previous match) |
+| `⌘R` | Reload conversations |
+| `⇧⌘R` | Mark selected conversation as read |
+| `⌘E` | Archive / Unarchive conversation |
+| `⌘+` / `⌘-` / `⌘0` | Increase / Decrease / Reset text size |
+| `⌘⇧M` | Toggle main window globally (when enabled in Settings) |
+| `⌘,` | Open Settings |
+
+## Architecture
+
+GSMS separates protocol logic from SwiftUI state using a local SwiftPM package (`GSMSKit`) and compiler-enforced module boundaries:
+
+```text
+gsms/
+├── project.yml                  # XcodeGen manifest (GSMS + GSMSTests)
+├── GSMSKit/                     # Local SwiftPM package
+│   ├── Sources/GSMSDomain/      # Foundation-only models, backend protocols, OTPDetector, Redaction
+│   ├── Sources/GSMSData/        # LibGMBackend, WebViewSignIn, Keychain, LaunchSnapshotStore, Contacts
+│   ├── Tests/GSMSKitTests/      # Domain, boundary, mapper, cache, and OTP unit tests
+│   └── Vendor/swift-gmessages/  # Vendored LibGM / GMProto / GMCrypto protocol engine
+├── GSMS/                        # macOS app target
+│   ├── App/                     # GSMSApp, AppDelegate, MenuBarController, GlobalHotKeyManager, SystemNotifier
+│   ├── Store/                   # @Observable ChatStore, feature models, AppPreferences
+│   ├── Features/                # SignInPairing, Sidebar, Timeline, Composer, Workspace, Settings, MenuBar
+│   ├── Shared/                  # AvatarView, QuickLookCoordinator
+│   └── Fake/                    # Deterministic FakeBackend & demo fixtures
+└── GSMSTests/                   # App, Store, and Feature unit tests
+```
+
+Debug builds (`com.gsms.mac.debug`, `gsms-debug://`) are isolated from Release builds (`com.gsms.mac`, `gsms://`) across bundle IDs, URL schemes, and assets (`AppIconDebug` vs `AppIcon`).
+
+## Testing & Linting
+
+Run the `GSMSKit` Swift package tests:
+
+```bash
+swift test --package-path GSMSKit
+```
+
+Run the full macOS app test suite (requires `xcodegen generate` first):
+
+```bash
+xcodebuild test -project GSMS.xcodeproj -scheme GSMS -destination 'platform=macOS'
+```
+
+Lint and format checks:
+
+```bash
+swiftlint
+xcrun swift-format lint --recursive GSMS GSMSTests GSMSKit/Sources GSMSKit/Tests
+```
+
+## License & Acknowledgments
+
+GSMS is licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+- **[`swift-gmessages`](https://github.com/mweinbach/swift-gmessages)** (`AGPL-3.0-or-later`) — Swift protocol engine (`LibGM`) vendored under `GSMSKit/Vendor/swift-gmessages`.
+- **[`mautrix/gmessages`](https://github.com/mautrix/gmessages)** (`AGPL-3.0-or-later`) — Upstream Google Messages protocol implementation.
+- **[`Parley`](https://github.com/cuza/Parley)** (`MIT`) — Inspiration for the Clean Architecture boundaries, isolated WebView sign-in flow, Debug/Release isolation, and macOS UX conventions.
