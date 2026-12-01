@@ -56,7 +56,7 @@ extension ChatStore {
         let wasPaired: Bool
         if case .paired = pairingPhase { wasPaired = true } else { wasPaired = false }
         applyPairingPhase(phase)
-        if case .paired = phase, !wasPaired, conversationsModel.all.isEmpty, !isSyncing {
+        if case .paired = phase, !wasPaired, !hasCompletedInitialSync {
             Task {
                 await self.connectAndLoad()
                 await self.refreshContacts()
@@ -73,7 +73,7 @@ extension ChatStore {
             setSilentRenewalAttempted(false)
             connectionModel.cancelReconnect()
         case .phoneUnreachable, .disconnected:
-            if case .paired = pairingPhase {
+            if case .paired = pairingPhase, !isSyncing && !isReconnecting {
                 connectionModel.scheduleReconnect { [weak self] in
                     await self?.reconnect()
                 }
@@ -88,8 +88,9 @@ extension ChatStore {
 
     private func attemptSilentRenewalIfNeeded() {
         guard !silentRenewalAttempted,
-              let renewer = activeSessionRenewer,
-              let refresher = backend as? any SessionRefreshingBackend else {
+            let renewer = activeSessionRenewer,
+            let refresher = backend as? any SessionRefreshingBackend
+        else {
             return
         }
         setSilentRenewalAttempted(true)
@@ -126,7 +127,8 @@ extension ChatStore {
         }
         var detectedOTP: OTPDetection?
         if !isOld && !message.isOutgoing && !message.isTombstone && !isMutedOrArchived,
-           let otp = OTPDetector.detect(in: message.body) {
+            let otp = OTPDetector.detect(in: message.body)
+        {
             detectedOTP = otp
             handleDetectedOTP(otp, isFrontmost: isFrontmost)
         }

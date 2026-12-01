@@ -38,8 +38,9 @@ extension ChatStore {
 
     func loadMoreHistory(for conversationID: ConversationID) async {
         guard timelineModel.hasMore(for: conversationID),
-              !timelineModel.isLoading(for: conversationID),
-              let cursor = timelineModel.cursor(for: conversationID) else {
+            !timelineModel.isLoading(for: conversationID),
+            let cursor = timelineModel.cursor(for: conversationID)
+        else {
             return
         }
         timelineModel.setLoading(true, for: conversationID)
@@ -83,16 +84,17 @@ extension ChatStore {
 
         var outgoingAttachments: [OutgoingAttachment] = []
         for attachment in message.attachments {
-            let rawData: Data? = switch attachment.source {
-            case .inline(let data):
-                data
-            case .remote, .unavailable:
-                if let url = await loadAttachmentURL(for: attachment) {
-                    try? Data(contentsOf: url)
-                } else {
-                    nil
+            let rawData: Data? =
+                switch attachment.source {
+                case .inline(let data):
+                    data
+                case .remote, .unavailable:
+                    if let url = await loadAttachmentURL(for: attachment) {
+                        try? Data(contentsOf: url)
+                    } else {
+                        nil
+                    }
                 }
-            }
             if let rawData {
                 outgoingAttachments.append(
                     OutgoingAttachment(
@@ -217,7 +219,8 @@ extension ChatStore {
         rcsGroupName: String? = nil,
         createRCSGroup: Bool = false
     ) async -> Conversation? {
-        let cleaned = numbers
+        let cleaned =
+            numbers
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !cleaned.isEmpty else { return nil }
@@ -240,7 +243,8 @@ extension ChatStore {
         updateFrontmostKey(isActiveAndKey)
         guard isActiveAndKey, isWindowVisible, let id = selectedConversationID else { return }
         if let conv = conversationsModel.all.first(where: { $0.id == id }),
-           conversationsModel.isEffectiveUnread(conv) {
+            conversationsModel.isEffectiveUnread(conv)
+        {
             Task { await self.markConversationReadIfNeeded(id) }
         }
     }
@@ -279,5 +283,30 @@ extension ChatStore {
             connectionModel.errorMessage = safe
             scheduleSnapshotSave()
         }
+    }
+
+    func performConnectAndLoad() async {
+        setSyncing(true)
+        connectionModel.errorMessage = nil
+        defer { setSyncing(false) }
+        do {
+            try await backend.connect()
+            await notifier?.requestAuthorizationIfNeeded()
+            try await syncInitialData()
+        } catch {
+            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+        }
+    }
+
+    func syncInitialData() async throws {
+        let inbox = try await backend.listConversations(count: 50, folder: .inbox)
+        conversationsModel.merge(inbox)
+        let archived = (try? await backend.listConversations(count: 25, folder: .archived)) ?? []
+        conversationsModel.merge(archived)
+        if let selectedConversationID {
+            await loadInitialMessagesIfNeeded(for: selectedConversationID)
+        }
+        hasCompletedInitialSync = true
+        scheduleSnapshotSave()
     }
 }

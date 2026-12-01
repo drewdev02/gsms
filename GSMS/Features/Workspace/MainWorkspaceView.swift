@@ -51,13 +51,19 @@ struct MainWorkspaceView: View {
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
-                .disabled(store.isSyncing)
+                .disabled(store.isSyncing || store.isReconnecting)
 
                 Button {
                     Task { await store.reconnect() }
                 } label: {
                     Label("Reconnect", systemImage: "bolt.horizontal.circle")
                 }
+                .disabled(
+                    store.isSyncing
+                        || store.isReconnecting
+                        || store.connectionHealth == .connecting
+                        || store.connectionHealth == .reconnecting
+                )
 
                 Button(role: .destructive) {
                     showSignOutConfirmation = true

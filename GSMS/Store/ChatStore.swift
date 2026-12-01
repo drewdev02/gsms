@@ -1,8 +1,8 @@
 import Foundation
 import GSMSData
 import GSMSDomain
-import Observation
 import OSLog
+import Observation
 
 let chatStoreLog = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "com.gsms.mac",
@@ -21,6 +21,7 @@ final class ChatStore {
     private(set) var selectedConversationID: ConversationID?
     private(set) var contacts: [Contact] = []
     private(set) var isSyncing = false
+    private(set) var isReconnecting = false
     private(set) var isWindowVisible = true
     private(set) var isFrontmostKey = true
     private(set) var latestOTP: OTPDetection?
@@ -56,12 +57,13 @@ final class ChatStore {
 
     private(set) var signInFlow: SignInFlow!
     @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var activeConnectTask: Task<Void, Never>?
     @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
     @ObservationIgnored var renewalTask: Task<Void, Never>?
     @ObservationIgnored var otpClearTask: Task<Void, Never>?
     @ObservationIgnored var otpClearDelayOverride: Duration?
     @ObservationIgnored private var hasStarted = false
-    @ObservationIgnored private var hasCompletedInitialSync = false
+    @ObservationIgnored var hasCompletedInitialSync = false
     @ObservationIgnored private var didAttemptSilentRenewal = false
     @ObservationIgnored var lastTypingSentAt: Date = .distantPast
 
@@ -110,31 +112,29 @@ final class ChatStore {
     }
 
     func connectAndLoad() async {
-        guard !isSyncing else { return }
-        if case .connected = connectionModel.health, !conversationsModel.all.isEmpty {
+        if let existing = activeConnectTask {
+            await existing.value
             return
         }
-        isSyncing = true
-        connectionModel.errorMessage = nil
-        defer { isSyncing = false }
-        do {
-            try await backend.connect()
-            await notifier?.requestAuthorizationIfNeeded()
-            let inbox = try await backend.listConversations(count: 50, folder: .inbox)
-            conversationsModel.merge(inbox)
-            let archived = (try? await backend.listConversations(count: 25, folder: .archived)) ?? []
-            conversationsModel.merge(archived)
-            if let selectedConversationID {
-                await loadInitialMessagesIfNeeded(for: selectedConversationID)
-            }
-            hasCompletedInitialSync = true
-            scheduleSnapshotSave()
-        } catch {
-            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
+        guard !hasCompletedInitialSync else { return }
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performConnectAndLoad()
+        }
+        activeConnectTask = task
+        await task.value
+        if activeConnectTask == task {
+            activeConnectTask = nil
         }
     }
 
+    func setSyncing(_ syncing: Bool) {
+        isSyncing = syncing
+    }
+
     func refreshConversations() async {
+        guard !isSyncing && !isReconnecting else { return }
         isSyncing = true
         connectionModel.errorMessage = nil
         defer { isSyncing = false }
@@ -142,6 +142,9 @@ final class ChatStore {
             let folder = conversationsModel.selectedFolder
             let fetched = try await backend.listConversations(count: 50, folder: folder)
             conversationsModel.merge(fetched)
+            if let selectedConversationID {
+                await loadInitialMessagesIfNeeded(for: selectedConversationID)
+            }
             scheduleSnapshotSave()
         } catch {
             connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
@@ -149,12 +152,18 @@ final class ChatStore {
     }
 
     func reconnect() async {
+        guard !isReconnecting else { return }
+        isReconnecting = true
         connectionModel.cancelReconnect()
         connectionModel.errorMessage = nil
+        defer { isReconnecting = false }
         do {
             try await backend.reconnect()
             if !hasCompletedInitialSync {
-                await connectAndLoad()
+                isSyncing = true
+                defer { isSyncing = false }
+                await notifier?.requestAuthorizationIfNeeded()
+                try await syncInitialData()
                 await refreshContacts()
             } else {
                 await refreshConversations()
@@ -166,6 +175,10 @@ final class ChatStore {
 
     func signOut() async {
         connectionModel.reset()
+        activeConnectTask?.cancel()
+        activeConnectTask = nil
+        isReconnecting = false
+        isSyncing = false
         renewalTask?.cancel()
         renewalTask = nil
         snapshotSaveTask?.cancel()

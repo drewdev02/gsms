@@ -43,6 +43,8 @@ public actor GMClient {
 
     private var conversationsFetchedOnce = false
     private var gaiaHackyDeviceSwitcher = 0
+    private var sessionReady = false
+    private var sessionReadyWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
 
     /// Whether connected to the server
     public var isConnected: Bool {
@@ -176,6 +178,10 @@ public actor GMClient {
         }
 
         // Start long-polling stream. After the first connect, send acks + set active session.
+        let alreadyConnected = await longPoll.connected
+        if !alreadyConnected {
+            sessionReady = !loggedIn
+        }
         let onFirstConnect: (@Sendable () async -> Void)?
         if loggedIn {
             onFirstConnect = { [weak self] in
@@ -190,7 +196,12 @@ public actor GMClient {
             // Wait for the stream to actually open even in QR pairing mode, otherwise it's easy
             // to miss the pair event if the QR is scanned quickly (Go starts longpoll immediately).
             try await longPoll.waitForFirstConnect(timeout: 15)
+            if loggedIn && !alreadyConnected {
+                try await waitForSessionReady(timeout: 12)
+            }
         } catch {
+            sessionReady = false
+            failSessionReadyWaiters(error: error)
             await longPoll.stop()
             await sessionHandler.stopAckInterval(flush: false)
             throw error
@@ -199,6 +210,8 @@ public actor GMClient {
 
     /// Disconnect from Google Messages
     public func disconnect() async {
+        sessionReady = false
+        failSessionReadyWaiters(error: CancellationError())
         await longPoll.stop()
         await sessionHandler.stopAckInterval(flush: true)
     }
@@ -264,12 +277,20 @@ public actor GMClient {
     private func postConnect() async {
         // Let the long poll stream stabilize.
         try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard !Task.isCancelled, await longPoll.connected else {
+            failSessionReadyWaiters(error: CancellationError())
+            return
+        }
 
         // Go libgm waits a bit longer if the initial backlog skip count is non-zero,
         // otherwise SetActiveSession/GET_UPDATES can be flaky on some accounts.
         if await longPoll.pendingSkipCount > 0 {
             for _ in 0..<3 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, await longPoll.connected else {
+                    failSessionReadyWaiters(error: CancellationError())
+                    return
+                }
                 if await longPoll.pendingSkipCount == 0 { break }
             }
         }
@@ -277,16 +298,74 @@ public actor GMClient {
         // Send any queued acks before GET_UPDATES.
         await sessionHandler.sendAckRequest()
         try? await Task.sleep(nanoseconds: 1_000_000_000)
+        guard !Task.isCancelled, await longPoll.connected else {
+            failSessionReadyWaiters(error: CancellationError())
+            return
+        }
 
         do {
             try await setActiveSession()
         } catch {
             await emitEvent(.listenTemporaryError(error))
+            resolveSessionReadyWaiters()
             return
         }
 
+        resolveSessionReadyWaiters()
+
         // This request isn't strictly required, but Go libgm does it on connect.
         _ = try? await isBugleDefault()
+    }
+
+    private func waitForSessionReady(timeout: TimeInterval) async throws {
+        if sessionReady { return }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                if sessionReady {
+                    cont.resume()
+                    return
+                }
+                sessionReadyWaiters[waiterID] = cont
+                if timeout > 0 {
+                    Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                        await self?.resolveSessionReadyWaiter(id: waiterID)
+                    }
+                }
+            }
+        } onCancel: {
+            Task { [weak self] in
+                await self?.failSessionReadyWaiter(id: waiterID, error: CancellationError())
+            }
+        }
+    }
+
+    private func resolveSessionReadyWaiters() {
+        sessionReady = true
+        let waiters = sessionReadyWaiters
+        sessionReadyWaiters.removeAll(keepingCapacity: true)
+        for (_, cont) in waiters {
+            cont.resume()
+        }
+    }
+
+    private func resolveSessionReadyWaiter(id: UUID) {
+        guard let cont = sessionReadyWaiters.removeValue(forKey: id) else { return }
+        cont.resume()
+    }
+
+    private func failSessionReadyWaiters(error: Error) {
+        let waiters = sessionReadyWaiters
+        sessionReadyWaiters.removeAll(keepingCapacity: true)
+        for (_, cont) in waiters {
+            cont.resume(throwing: error)
+        }
+    }
+
+    private func failSessionReadyWaiter(id: UUID, error: Error) {
+        guard let cont = sessionReadyWaiters.removeValue(forKey: id) else { return }
+        cont.resume(throwing: error)
     }
 
     public func setActiveSession() async throws {

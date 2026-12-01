@@ -2,6 +2,7 @@ import Foundation
 import GSMSData
 import GSMSDomain
 import Testing
+
 @testable import GSMS
 
 @MainActor
@@ -122,5 +123,54 @@ struct ChatStoreLifecycleTests {
         #expect(!store.conversationsModel.all.isEmpty)
         #expect(!store.contacts.isEmpty)
         #expect(!store.connectionModel.simCards.isEmpty)
+        let connects = await backend.connectCallCount
+        #expect(connects == 1)
+    }
+
+    @Test @MainActor func connectAndLoadStillListsConversationsWhenPreSeededAndConnected() async throws {
+        let backend = FakeBackend(initiallyPaired: false)
+        let pushedConv = Conversation(
+            id: ConversationID(rawValue: "pushed-1"),
+            title: "Pushed Only",
+            snippet: "Latest",
+            lastMessageAt: Date(),
+            unreadCount: 0,
+            isMuted: false,
+            isRCS: false,
+            isGroup: false
+        )
+        let store = ChatStore(backend: backend, browser: SlowRenewBrowser())
+        await store.start()
+        await backend.emit(.health(.connected(sessionID: "s1")))
+        await backend.emit(.conversation(pushedConv))
+        try await Task.sleep(for: .milliseconds(25))
+
+        await backend.setNextConnectError(nil)
+        await store.connectAndLoad()
+        // FakeBackend isn't paired yet so connect() throws missingCookies;
+        // verify it attempted connect/list rather than returning early.
+        #expect(store.connectionModel.errorMessage != nil)
+
+        let pairedBackend = FakeBackend(initiallyPaired: true)
+        let pairedStore = ChatStore(backend: pairedBackend, browser: SlowRenewBrowser())
+        await pairedBackend.emit(.health(.connected(sessionID: "s1")))
+        await pairedBackend.emit(.conversation(pushedConv))
+        await pairedStore.connectAndLoad()
+        let listCalls = await pairedBackend.listConversationsCallCount
+        #expect(listCalls >= 1)
+        #expect(pairedStore.conversationsModel.all.contains { $0.id == ConversationID(rawValue: "demo-1") })
+    }
+
+    @Test @MainActor func refreshConversationsAlsoReloadsActiveConversationMessages() async {
+        let backend = FakeBackend(initiallyPaired: true)
+        let store = ChatStore(backend: backend, browser: SlowRenewBrowser())
+        await store.start()
+        let demo1 = ConversationID(rawValue: "demo-1")
+        await store.selectConversation(demo1)
+
+        let beforeCount = await backend.fetchMessagesCallCount
+        await store.refreshConversations()
+        let afterCount = await backend.fetchMessagesCallCount
+        #expect(afterCount == beforeCount + 1)
     }
 }

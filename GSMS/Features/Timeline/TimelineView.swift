@@ -31,7 +31,8 @@ struct TimelineView: View {
 
     var body: some View {
         let messages = store.timelineModel.messages(for: conversation.id)
-        let searchMatches = store.isPresentingTimelineSearch
+        let searchMatches =
+            store.isPresentingTimelineSearch
             ? TimelineSearch.matchingMessageIDs(in: messages, query: store.timelineSearchQuery)
             : []
         let highlight = TimelineSearchHighlight(
@@ -93,8 +94,8 @@ private struct TimelineSearchHighlight {
     let activeID: MessageID?
 }
 
-private extension TimelineView {
-    func timelineScrollContent(
+extension TimelineView {
+    fileprivate func timelineScrollContent(
         messages: [Message],
         highlight: TimelineSearchHighlight,
         proxy: ScrollViewProxy
@@ -127,7 +128,7 @@ private extension TimelineView {
         }
     }
 
-    func timelineLazyStack(
+    fileprivate func timelineLazyStack(
         messages: [Message],
         highlight: TimelineSearchHighlight,
         proxy: ScrollViewProxy
@@ -175,7 +176,7 @@ private extension TimelineView {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
-    func findBar(matches: [MessageID], proxy: ScrollViewProxy) -> some View {
+    fileprivate func findBar(matches: [MessageID], proxy: ScrollViewProxy) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
@@ -226,13 +227,13 @@ private extension TimelineView {
         .background(.bar)
     }
 
-    func stepSearchMatch(delta: Int, matches: [MessageID], proxy: ScrollViewProxy) {
+    fileprivate func stepSearchMatch(delta: Int, matches: [MessageID], proxy: ScrollViewProxy) {
         guard !matches.isEmpty else { return }
         activeMatchIndex = (activeMatchIndex + delta + matches.count) % matches.count
         scrollToActiveMatch(in: matches, proxy: proxy)
     }
 
-    func scrollToActiveMatch(in matches: [MessageID], proxy: ScrollViewProxy) {
+    fileprivate func scrollToActiveMatch(in matches: [MessageID], proxy: ScrollViewProxy) {
         guard matches.indices.contains(activeMatchIndex) else { return }
         let targetID = matches[activeMatchIndex]
         withAnimation(.easeInOut(duration: 0.2)) {
@@ -241,7 +242,7 @@ private extension TimelineView {
     }
 
     @ViewBuilder
-    func paginationHeader(
+    fileprivate func paginationHeader(
         existingMessages: [Message]
     ) -> some View {
         let isLoading = store.timelineModel.isLoading(for: conversation.id)
@@ -269,7 +270,7 @@ private extension TimelineView {
     }
 
     @ViewBuilder
-    func rowContent(
+    fileprivate func rowContent(
         _ row: TimelineDisplayRow,
         messagesByID: [String: Message],
         highlight: TimelineSearchHighlight,
@@ -323,17 +324,23 @@ private extension TimelineView {
         }
     }
 
-    var emptyTimelineState: some View {
-        ContentUnavailableView(
-            "No Messages Yet",
-            systemImage: "bubble.left.and.bubble.right",
-            description: Text("Send a message below to start the conversation.")
-        )
+    fileprivate var emptyTimelineState: some View {
+        ContentUnavailableView {
+            Label("No Messages Yet", systemImage: "bubble.left.and.bubble.right")
+        } description: {
+            Text("Send a message below to start the conversation, or reload if messages are still syncing.")
+        } actions: {
+            Button("Reload Messages") {
+                Task { await store.loadInitialMessagesIfNeeded(for: conversation.id) }
+            }
+            .buttonStyle(.bordered)
+            .disabled(store.timelineModel.isLoading(for: conversation.id))
+        }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
     }
 
-    func jumpToLatestButton(proxy: ScrollViewProxy) -> some View {
+    fileprivate func jumpToLatestButton(proxy: ScrollViewProxy) -> some View {
         Button {
             scrollToBottom(proxy: proxy, animated: true)
         } label: {
@@ -347,7 +354,7 @@ private extension TimelineView {
         .padding(.bottom, 14)
     }
 
-    func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+    fileprivate func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
         let action = {
             proxy.scrollTo(bottomAnchorID, anchor: .bottom)
         }

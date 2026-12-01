@@ -14,6 +14,8 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
     private var paired: Bool
     private(set) var lastDeviceIndex: Int?
     private(set) var connectCallCount = 0
+    private(set) var listConversationsCallCount = 0
+    private(set) var fetchMessagesCallCount = 0
     private(set) var sentRequests: [SendMessageRequest] = []
     private(set) var markedReadIDs: [(ConversationID, MessageID)] = []
     private(set) var recordedReactions: [RecordedReaction] = []
@@ -91,6 +93,7 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
     }
 
     func listConversations(count: Int, folder: ConversationFolder) async throws -> [Conversation] {
+        listConversationsCallCount += 1
         let filtered = storedConversations.filter { conv in
             folder == .archived ? conv.isArchived : !conv.isArchived
         }
@@ -102,6 +105,7 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
         count: Int,
         cursor: MessageCursor?
     ) async throws -> MessagesPage {
+        fetchMessagesCallCount += 1
         let all = (storedMessages[conversationID] ?? []).sorted { $0.sentAt < $1.sentAt }
         let eligible: [Message]
         if let cursor {
@@ -111,9 +115,11 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
         }
         let slice = Array(eligible.suffix(count))
         let hasEarlier = eligible.count > slice.count
-        let nextCursor: MessageCursor? = hasEarlier ? slice.first.map { msg in
-            MessageCursor(lastItemID: msg.id.rawValue, lastItemTimestamp: Int64(msg.sentAt.timeIntervalSince1970))
-        } : nil
+        let nextCursor: MessageCursor? =
+            hasEarlier
+            ? slice.first.map { msg in
+                MessageCursor(lastItemID: msg.id.rawValue, lastItemTimestamp: Int64(msg.sentAt.timeIntervalSince1970))
+            } : nil
         return MessagesPage(messages: slice, nextCursor: nextCursor)
     }
 
