@@ -1,3 +1,4 @@
+import AppKit
 import GSMSData
 import SwiftUI
 import WebKit
@@ -53,14 +54,26 @@ struct SignInPairingView: View {
 
     private var header: some View {
         VStack(spacing: 8) {
-            Image(systemName: "message.badge.waveform.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(.tint)
+            appIconView
             Text("GSMS")
                 .font(.largeTitle.weight(.bold))
             Text("Pair your Android phone with Google Messages natively on macOS.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+        }
+    }
+
+    @ViewBuilder
+    private var appIconView: some View {
+        if let iconImage = NSApp?.applicationIconImage {
+            Image(nsImage: iconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 84, height: 84)
+        } else {
+            Image(systemName: "message.badge.waveform.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(.tint)
         }
     }
 
