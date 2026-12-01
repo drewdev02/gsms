@@ -3,7 +3,6 @@ import SwiftUI
 
 struct MainWorkspaceView: View {
     @Bindable var store: ChatStore
-    @State private var showSignOutConfirmation = false
 
     var body: some View {
         NavigationSplitView {
@@ -52,6 +51,7 @@ struct MainWorkspaceView: View {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
                 .disabled(store.isSyncing || store.isReconnecting)
+                .help("Refresh conversations and messages")
 
                 Button {
                     Task { await store.reconnect() }
@@ -64,25 +64,10 @@ struct MainWorkspaceView: View {
                         || store.connectionHealth == .connecting
                         || store.connectionHealth == .reconnecting
                 )
-
-                Button(role: .destructive) {
-                    showSignOutConfirmation = true
-                } label: {
-                    Label("Sign Out & Unpair", systemImage: "rectangle.portrait.and.arrow.right")
-                }
+                .help("Reconnect to your phone")
             }
         }
         .navigationTitle(store.selectedConversation?.title ?? "GSMS")
-        .confirmationDialog(
-            "Sign out and unpair this Mac from Google Messages?",
-            isPresented: $showSignOutConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Sign Out & Unpair", role: .destructive) {
-                Task { await store.signOut() }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
         .sheet(isPresented: $store.isPresentingNewConversation) {
             NewConversationSheet(store: store)
         }

@@ -174,6 +174,7 @@ private struct NotificationSettingsTab: View {
 private struct AccountSettingsTab: View {
     @Bindable var store: ChatStore
     @State private var cacheNotice: String?
+    @State private var showUnpairConfirmation = false
 
     var body: some View {
         Form {
@@ -190,6 +191,14 @@ private struct AccountSettingsTab: View {
                 }
                 Button("Reconnect Now") {
                     Task { await store.reconnect() }
+                }
+
+                Text("Remove this Mac's pairing. Pair again to send or receive messages.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Button("Sign Out & Unpair", role: .destructive) {
+                    showUnpairConfirmation = true
                 }
             }
 
@@ -208,6 +217,16 @@ private struct AccountSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog(
+            "Sign out and unpair this Mac from Google Messages?",
+            isPresented: $showUnpairConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Sign Out & Unpair", role: .destructive) {
+                Task { await store.signOut() }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 }
 
