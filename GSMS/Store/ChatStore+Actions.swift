@@ -18,7 +18,7 @@ extension ChatStore {
 
     @discardableResult
     func loadInitialMessagesIfNeeded(for conversationID: ConversationID) async -> Bool {
-        guard !timelineModel.isLoading(for: conversationID) else { return false }
+        guard !conversationID.rawValue.isEmpty, !timelineModel.isLoading(for: conversationID) else { return false }
         timelineModel.setLoading(true, for: conversationID)
         defer { timelineModel.setLoading(false, for: conversationID) }
         do {
@@ -37,7 +37,8 @@ extension ChatStore {
     }
 
     func loadMoreHistory(for conversationID: ConversationID) async {
-        guard timelineModel.hasMore(for: conversationID),
+        guard !conversationID.rawValue.isEmpty,
+            timelineModel.hasMore(for: conversationID),
             !timelineModel.isLoading(for: conversationID),
             let cursor = timelineModel.cursor(for: conversationID)
         else {
@@ -253,6 +254,7 @@ extension ChatStore {
         _ conversationID: ConversationID,
         explicitMessageID: MessageID? = nil
     ) async {
+        guard !conversationID.rawValue.isEmpty else { return }
         conversationsModel.clearUnread(for: conversationID)
         scheduleSnapshotSave()
         await notifier?.clearDelivered(for: conversationID)
@@ -308,5 +310,26 @@ extension ChatStore {
         }
         hasCompletedInitialSync = true
         scheduleSnapshotSave()
+    }
+
+    func hydrateFromSnapshotIfAvailable() async {
+        guard let snapshotStore, let snapshot = try? await snapshotStore.load() else {
+            return
+        }
+        conversationsModel.hydrateOverlays(
+            pinned: snapshot.pinnedConversationIDs,
+            unreadOverlay: snapshot.unreadOverlayIDs
+        )
+        conversationsModel.merge(snapshot.conversations.filter { !$0.id.rawValue.isEmpty })
+        timelineModel.hydrate(snapshot.messagesByConversation)
+        draftsModel.hydrate(snapshot.drafts)
+        connectionModel.updateSIMCards(snapshot.simCards)
+        if selectedConversationID == nil,
+            let lastID = snapshot.lastSelectedConversationID,
+            !lastID.rawValue.isEmpty,
+            conversationsModel.all.contains(where: { $0.id == lastID })
+        {
+            updateSelectedConversationID(lastID)
+        }
     }
 }

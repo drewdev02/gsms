@@ -521,7 +521,8 @@ public actor LongPollConnection {
         }
 
         let contentHash = Data(SHA256.hash(data: payload))
-        let updates = try Events_UpdateEvents(serializedBytes: payload)
+        var updates = try Events_UpdateEvents(serializedBytes: payload)
+        GMIDNormalization.fillMissingIDs(&updates)
         switch updates.event {
         case .userAlertEvent(let alert):
             if !isOld {
@@ -566,6 +567,7 @@ public actor LongPollConnection {
     // MARK: - Deduplication (Go libgm parity)
 
     private func deduplicateUpdate(id: String, hash: Data) -> Bool {
+        guard !id.isEmpty else { return false }
         let n = recentUpdates.count
         if n > 0 {
             for offset in 1...n {

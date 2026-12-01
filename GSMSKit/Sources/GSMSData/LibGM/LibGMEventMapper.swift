@@ -55,6 +55,7 @@ public enum LibGMEventMapper {
     }
 
     public static func mapConversation(_ conv: Conversations_Conversation) -> Conversation {
+        let conv = GMIDNormalization.normalized(conv)
         let identity = GMStableConversationIdentity.make(conversation: conv)
         let participants = conv.participants.map(mapParticipant)
         let fallbackTitle = participants.first(where: { !$0.isMe && !$0.name.isEmpty })?.name
@@ -107,6 +108,7 @@ public enum LibGMEventMapper {
     }
 
     public static func mapMessage(_ msg: Conversations_Message) -> Message {
+        let msg = GMIDNormalization.normalized(msg)
         let attachments = extractAttachments(from: msg)
         let reactions = extractReactions(from: msg)
         let body = extractBody(from: msg)
@@ -143,7 +145,8 @@ public enum LibGMEventMapper {
     }
 
     public static func mapTyping(_ typing: Events_TypingData) -> TypingEvent {
-        TypingEvent(
+        let typing = GMIDNormalization.normalized(typing)
+        return TypingEvent(
             conversationID: ConversationID(rawValue: typing.conversationID),
             participantNumber: typing.user.number,
             isTyping: typing.type == .startedTyping

@@ -121,7 +121,7 @@ public actor SessionHandler {
         response: Response.Type
     ) async throws -> Response {
         let resp = try await sendMessageWithResponse(params)
-        return try Response(serializedBytes: resp.payloadData)
+        return try Self.decodeResponse(resp.payloadData, as: response)
     }
 
     public func sendMessageNoWait(_ params: GMSendMessageParams) async throws {
@@ -134,14 +134,13 @@ public actor SessionHandler {
         messageType: Rpc_MessageType = .bugleMessage,
         encrypt: Bool = true
     ) async throws -> Response {
-        let params = GMSendMessageParams(
+        try await sendRequestPayload(
             action: action,
-            data: payload,
-            dontEncrypt: !encrypt,
-            messageType: messageType
+            payload: payload,
+            messageType: messageType,
+            encrypt: encrypt,
+            as: Response.self
         )
-        let resp = try await sendMessageWithResponse(params)
-        return try Response(serializedBytes: resp.payloadData)
     }
 
     public func sendRequest<Response: SwiftProtobuf.Message>(
@@ -149,14 +148,39 @@ public actor SessionHandler {
         messageType: Rpc_MessageType = .bugleMessage,
         encrypt: Bool = true
     ) async throws -> Response {
+        try await sendRequestPayload(
+            action: action,
+            payload: nil,
+            messageType: messageType,
+            encrypt: encrypt,
+            as: Response.self
+        )
+    }
+
+    private func sendRequestPayload<Response: SwiftProtobuf.Message>(
+        action: Rpc_ActionType,
+        payload: (any SwiftProtobuf.Message)?,
+        messageType: Rpc_MessageType,
+        encrypt: Bool,
+        as responseType: Response.Type
+    ) async throws -> Response {
         let params = GMSendMessageParams(
             action: action,
-            data: nil,
+            data: payload,
             dontEncrypt: !encrypt,
             messageType: messageType
         )
         let resp = try await sendMessageWithResponse(params)
-        return try Response(serializedBytes: resp.payloadData)
+        return try Self.decodeResponse(resp.payloadData, as: responseType)
+    }
+
+    internal static func decodeResponse<Response: SwiftProtobuf.Message>(
+        _ data: Data,
+        as type: Response.Type
+    ) throws -> Response {
+        var decoded = try Response(serializedBytes: data)
+        GMIDNormalization.fillMissingIDs(&decoded)
+        return decoded
     }
 
     public func sendRequestNoWait<Request: SwiftProtobuf.Message>(

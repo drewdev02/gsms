@@ -11,6 +11,7 @@ extension ChatStore {
         case .health(let health):
             handleHealthEvent(health)
         case .conversation(let conversation):
+            guard !conversation.id.rawValue.isEmpty else { return }
             let isFrontmost = isWindowVisible && isFrontmostKey && selectedConversationID == conversation.id
             let mergedConv: Conversation
             if isFrontmost && conversation.unreadCount > 0 {
@@ -43,8 +44,10 @@ extension ChatStore {
             conversationsModel.merge([mergedConv])
             scheduleSnapshotSave()
         case .message(let message, let isOld):
+            guard !message.conversationID.rawValue.isEmpty, !message.id.rawValue.isEmpty else { return }
             handleIncomingMessage(message, isOld: isOld)
         case .typing(let typing):
+            guard !typing.conversationID.rawValue.isEmpty else { return }
             timelineModel.recordTyping(typing)
         case .simCards(let cards):
             connectionModel.updateSIMCards(cards)

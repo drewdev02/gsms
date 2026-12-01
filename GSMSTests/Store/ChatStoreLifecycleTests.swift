@@ -173,4 +173,52 @@ struct ChatStoreLifecycleTests {
         let afterCount = await backend.fetchMessagesCallCount
         #expect(afterCount == beforeCount + 1)
     }
+
+    @Test @MainActor func hydrateSnapshotDropsEmptyConversationIDsAndSelection() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gsms-lifecycle-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snapshotStore = LaunchSnapshotStore(directoryURL: dir)
+        let emptyConv = Conversation(
+            id: ConversationID(rawValue: ""),
+            title: "Stale Empty",
+            snippet: "Old",
+            lastMessageAt: Date(timeIntervalSince1970: 100),
+            unreadCount: 0,
+            isMuted: false,
+            isRCS: false,
+            isGroup: false
+        )
+        let snapshot = LaunchSnapshot(
+            conversations: [emptyConv],
+            lastSelectedConversationID: ConversationID(rawValue: "")
+        )
+        try await snapshotStore.save(snapshot)
+
+        let backend = FakeBackend(initiallyPaired: false)
+        let store = ChatStore(
+            backend: backend,
+            browser: SlowRenewBrowser(),
+            snapshotStore: snapshotStore
+        )
+
+        await store.start()
+        #expect(store.conversationsModel.all.isEmpty)
+        #expect(store.selectedConversationID == nil)
+    }
+
+    @Test @MainActor func ignoresTypingEventsWithoutAConversationID() async {
+        let store = ChatStore(backend: FakeBackend(initiallyPaired: false), browser: SlowRenewBrowser())
+        let emptyID = ConversationID(rawValue: "")
+
+        store.handleEvent(
+            .typing(TypingEvent(
+                conversationID: emptyID,
+                participantNumber: "+15551234567",
+                isTyping: true
+            ))
+        )
+
+        #expect(store.timelineModel.typingParticipant(for: emptyID) == nil)
+    }
 }

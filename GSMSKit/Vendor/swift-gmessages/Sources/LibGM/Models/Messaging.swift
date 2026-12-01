@@ -1,6 +1,7 @@
 import Crypto
 import Foundation
 import GMProto
+@preconcurrency import SwiftProtobuf
 
 /// Protocol-level fields used when constructing an outgoing message.
 public struct GMSendMessageOptions: Sendable {
@@ -170,5 +171,112 @@ public extension Conversations_MediaContent {
             )
         }
         return .unavailable
+    }
+}
+
+/// Fills missing top-level IDs from Google Messages' nested fallback fields (`someKindOfGroupID`,
+/// `anotherMessageID`, and `latestMessageAnoherID`), matching upstream `mautrix/gmessages` PR #166.
+public enum GMIDNormalization {
+    public static func fillMissingIDs(_ conversation: inout Conversations_Conversation) {
+        if conversation.conversationID.isEmpty, conversation.hasSomeKindOfGroupID {
+            conversation.conversationID = conversation.someKindOfGroupID.conversationID
+        }
+        if conversation.latestMessageID.isEmpty, conversation.hasLatestMessageAnoherID {
+            conversation.latestMessageID = conversation.latestMessageAnoherID.messageID
+        }
+    }
+
+    public static func fillMissingIDs(_ message: inout Conversations_Message) {
+        if message.messageID.isEmpty, message.hasAnotherMessageID {
+            message.messageID = message.anotherMessageID.messageID
+        }
+        if message.conversationID.isEmpty, message.hasSomeKindOfGroupID {
+            message.conversationID = message.someKindOfGroupID.conversationID
+        }
+    }
+
+    public static func fillMissingIDs(_ typing: inout Events_TypingData) {
+        if typing.conversationID.isEmpty, typing.hasSomeKindOfGroupID {
+            typing.conversationID = typing.someKindOfGroupID.conversationID
+        }
+    }
+
+    public static func normalized(_ conversation: Conversations_Conversation) -> Conversations_Conversation {
+        var copy = conversation
+        fillMissingIDs(&copy)
+        return copy
+    }
+
+    public static func normalized(_ message: Conversations_Message) -> Conversations_Message {
+        var copy = message
+        fillMissingIDs(&copy)
+        return copy
+    }
+
+    public static func normalized(_ typing: Events_TypingData) -> Events_TypingData {
+        var copy = typing
+        fillMissingIDs(&copy)
+        return copy
+    }
+
+    public static func fillMissingIDs<M: SwiftProtobuf.Message>(_ message: inout M) {
+        switch message {
+        case var updates as Events_UpdateEvents:
+            normalize(&updates)
+            if let rewritten = updates as? M { message = rewritten }
+        case var listConversations as Client_ListConversationsResponse:
+            for idx in listConversations.conversations.indices {
+                fillMissingIDs(&listConversations.conversations[idx])
+            }
+            if let rewritten = listConversations as? M { message = rewritten }
+        case var getConversation as Client_GetConversationResponse:
+            if getConversation.hasConversation {
+                fillMissingIDs(&getConversation.conversation)
+            }
+            if let rewritten = getConversation as? M { message = rewritten }
+        case var getOrCreate as Client_GetOrCreateConversationResponse:
+            if getOrCreate.hasConversation {
+                fillMissingIDs(&getOrCreate.conversation)
+            }
+            if let rewritten = getOrCreate as? M { message = rewritten }
+        case var listMessages as Client_ListMessagesResponse:
+            for idx in listMessages.messages.indices {
+                fillMissingIDs(&listMessages.messages[idx])
+            }
+            if let rewritten = listMessages as? M { message = rewritten }
+        case var conversation as Conversations_Conversation:
+            fillMissingIDs(&conversation)
+            if let rewritten = conversation as? M { message = rewritten }
+        case var msg as Conversations_Message:
+            fillMissingIDs(&msg)
+            if let rewritten = msg as? M { message = rewritten }
+        case var typing as Events_TypingData:
+            fillMissingIDs(&typing)
+            if let rewritten = typing as? M { message = rewritten }
+        default:
+            break
+        }
+    }
+
+    private static func normalize(_ updates: inout Events_UpdateEvents) {
+        switch updates.event {
+        case .conversationEvent(var evt):
+            for idx in evt.data.indices {
+                fillMissingIDs(&evt.data[idx])
+            }
+            updates.conversationEvent = evt
+        case .messageEvent(var evt):
+            for idx in evt.data.indices {
+                fillMissingIDs(&evt.data[idx])
+            }
+            updates.messageEvent = evt
+        case .typingEvent(var evt):
+            if evt.hasData {
+                fillMissingIDs(&evt.data)
+                updates.typingEvent = evt
+            }
+        default:
+            break
+        }
     }
 }

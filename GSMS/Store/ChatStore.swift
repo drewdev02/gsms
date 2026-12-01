@@ -228,23 +228,6 @@ final class ChatStore {
         }
     }
 
-    private func hydrateFromSnapshotIfAvailable() async {
-        guard let snapshotStore, let snapshot = try? await snapshotStore.load() else {
-            return
-        }
-        conversationsModel.hydrateOverlays(
-            pinned: snapshot.pinnedConversationIDs,
-            unreadOverlay: snapshot.unreadOverlayIDs
-        )
-        conversationsModel.merge(snapshot.conversations)
-        timelineModel.hydrate(snapshot.messagesByConversation)
-        draftsModel.hydrate(snapshot.drafts)
-        connectionModel.updateSIMCards(snapshot.simCards)
-        if selectedConversationID == nil {
-            selectedConversationID = snapshot.lastSelectedConversationID
-        }
-    }
-
     func scheduleSnapshotSave() {
         guard let snapshotStore else { return }
         snapshotSaveTask?.cancel()

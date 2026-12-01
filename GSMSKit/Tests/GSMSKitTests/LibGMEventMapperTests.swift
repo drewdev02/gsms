@@ -260,3 +260,37 @@ struct LibGMEventMapperTests {
         #expect(mapped.reactions.last?.count == 2)
     }
 }
+
+struct LibGMEventMapperFallbackTests {
+    @Test func fallsBackToNestedConversationAndMessageIDsWhenTopLevelEmpty() {
+        var protoConv = Conversations_Conversation()
+        protoConv.someKindOfGroupID.conversationID = "conv-nested-42"
+        protoConv.latestMessageAnoherID.messageID = "msg-nested-99"
+        protoConv.latestMessage.displayContent = "Latest text"
+
+        let mappedConv = LibGMEventMapper.mapConversation(protoConv)
+        #expect(mappedConv.id == ConversationID(rawValue: "conv-nested-42"))
+        #expect(mappedConv.latestMessageID == MessageID(rawValue: "msg-nested-99"))
+
+        var protoMsg = Conversations_Message()
+        protoMsg.anotherMessageID.messageID = "msg-nested-99"
+        protoMsg.someKindOfGroupID.conversationID = "conv-nested-42"
+        var info = Conversations_MessageInfo()
+        info.messageContent.content = "Nested ID message"
+        protoMsg.messageInfo = [info]
+        protoMsg.messageStatus.status = .incomingComplete
+
+        let mappedMsg = LibGMEventMapper.mapMessage(protoMsg)
+        #expect(mappedMsg.id == MessageID(rawValue: "msg-nested-99"))
+        #expect(mappedMsg.conversationID == ConversationID(rawValue: "conv-nested-42"))
+
+        var typing = Events_TypingData()
+        typing.someKindOfGroupID.conversationID = "conv-nested-42"
+        typing.user.number = "+15551234567"
+        typing.type = .startedTyping
+        #expect(
+            LibGMEventMapper.mapTyping(typing).conversationID
+                == ConversationID(rawValue: "conv-nested-42")
+        )
+    }
+}

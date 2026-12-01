@@ -299,4 +299,75 @@ final class LibGMTests: XCTestCase {
         XCTAssertEqual(MediaTypes.formatFor(mimeType: "audio/m4a"), .audioMp4)
         XCTAssertEqual(MediaTypes.extensionFor(format: .audioMp4), "m4a")
     }
+
+    func testDecodeResponseFillsMissingTopLevelIDsFromNestedFields() throws {
+        var nestedConv = Conversations_Conversation()
+        nestedConv.someKindOfGroupID.conversationID = "conv-nested-1"
+        nestedConv.latestMessageAnoherID.messageID = "msg-latest-nested"
+
+        var explicitConv = Conversations_Conversation()
+        explicitConv.conversationID = "conv-top-2"
+        explicitConv.someKindOfGroupID.conversationID = "conv-ignored-2"
+        explicitConv.latestMessageID = "msg-top-2"
+        explicitConv.latestMessageAnoherID.messageID = "msg-ignored-2"
+
+        var listConvs = Client_ListConversationsResponse()
+        listConvs.conversations = [nestedConv, explicitConv]
+        let decodedConvs = try SessionHandler.decodeResponse(
+            listConvs.serializedData(),
+            as: Client_ListConversationsResponse.self
+        )
+        XCTAssertEqual(decodedConvs.conversations[0].conversationID, "conv-nested-1")
+        XCTAssertEqual(decodedConvs.conversations[0].latestMessageID, "msg-latest-nested")
+        XCTAssertEqual(decodedConvs.conversations[1].conversationID, "conv-top-2")
+        XCTAssertEqual(decodedConvs.conversations[1].latestMessageID, "msg-top-2")
+
+        var getConversation = Client_GetConversationResponse()
+        getConversation.conversation = nestedConv
+        let decodedConversation = try SessionHandler.decodeResponse(
+            getConversation.serializedData(),
+            as: Client_GetConversationResponse.self
+        )
+        XCTAssertEqual(decodedConversation.conversation.conversationID, "conv-nested-1")
+        XCTAssertEqual(decodedConversation.conversation.latestMessageID, "msg-latest-nested")
+
+        var nestedMsg = Conversations_Message()
+        nestedMsg.anotherMessageID.messageID = "msg-nested-1"
+        nestedMsg.someKindOfGroupID.conversationID = "conv-nested-1"
+        var listMsgs = Client_ListMessagesResponse()
+        listMsgs.messages = [nestedMsg]
+        let decodedMsgs = try SessionHandler.decodeResponse(
+            listMsgs.serializedData(),
+            as: Client_ListMessagesResponse.self
+        )
+        XCTAssertEqual(decodedMsgs.messages[0].messageID, "msg-nested-1")
+        XCTAssertEqual(decodedMsgs.messages[0].conversationID, "conv-nested-1")
+
+        var getOrCreate = Client_GetOrCreateConversationResponse()
+        getOrCreate.conversation = nestedConv
+        let decodedCreated = try SessionHandler.decodeResponse(
+            getOrCreate.serializedData(),
+            as: Client_GetOrCreateConversationResponse.self
+        )
+        XCTAssertEqual(decodedCreated.conversation.conversationID, "conv-nested-1")
+
+        var convUpdates = Events_UpdateEvents()
+        convUpdates.conversationEvent.data = [nestedConv]
+        GMIDNormalization.fillMissingIDs(&convUpdates)
+        XCTAssertEqual(convUpdates.conversationEvent.data.first?.conversationID, "conv-nested-1")
+        XCTAssertEqual(convUpdates.conversationEvent.data.first?.latestMessageID, "msg-latest-nested")
+
+        var msgUpdates = Events_UpdateEvents()
+        msgUpdates.messageEvent.data = [nestedMsg]
+        GMIDNormalization.fillMissingIDs(&msgUpdates)
+        XCTAssertEqual(msgUpdates.messageEvent.data.first?.messageID, "msg-nested-1")
+        XCTAssertEqual(msgUpdates.messageEvent.data.first?.conversationID, "conv-nested-1")
+
+        var nestedTyping = Events_TypingData()
+        nestedTyping.someKindOfGroupID.conversationID = "conv-nested-1"
+        var typingUpdates = Events_UpdateEvents()
+        typingUpdates.typingEvent.data = nestedTyping
+        GMIDNormalization.fillMissingIDs(&typingUpdates)
+        XCTAssertEqual(typingUpdates.typingEvent.data.conversationID, "conv-nested-1")
+    }
 }

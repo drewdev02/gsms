@@ -78,8 +78,10 @@ final class ConversationsModel {
     }
 
     func merge(_ incoming: [Conversation]) {
-        var byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
-        for conv in incoming {
+        var byID = Dictionary(
+            uniqueKeysWithValues: all.filter { !$0.id.rawValue.isEmpty }.map { ($0.id, $0) }
+        )
+        for conv in incoming where !conv.id.rawValue.isEmpty {
             let existing = byID[conv.id]
             let mergedMuted = conv.isMuted || (existing?.isMuted ?? false)
             byID[conv.id] = Conversation(

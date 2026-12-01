@@ -86,4 +86,14 @@ struct ConversationsModelTests {
         await store.toggleArchive(for: demo1)
         #expect(store.conversationsModel.all.first { $0.id == demo1 }?.isArchived == true)
     }
+
+    @Test @MainActor func mergeIgnoresAndPurgesEmptyConversationIDs() {
+        let model = ConversationsModel()
+        let empty = Self.makeThread(id: "", title: "Broken", time: 50, unread: 0)
+        let first = Self.makeThread(id: "c-1", title: "Alice", time: 200, unread: 0)
+        let second = Self.makeThread(id: "c-2", title: "Bob", time: 100, unread: 0)
+
+        model.merge([empty, first, second])
+        #expect(model.all.map(\.id) == [first.id, second.id])
+    }
 }

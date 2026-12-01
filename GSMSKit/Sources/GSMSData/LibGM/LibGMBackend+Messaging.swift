@@ -12,6 +12,14 @@ extension LibGMBackend {
                 count: count,
                 folder: Self.protoFolder(for: folder)
             )
+            let emptyIDCount = conversations.reduce(into: 0) { partial, conv in
+                if conv.conversationID.isEmpty { partial += 1 }
+            }
+            if emptyIDCount > 0 {
+                libGMLog.notice(
+                    "listConversations missing conversationID count=\(emptyIDCount, privacy: .public)"
+                )
+            }
             return conversations.map(LibGMEventMapper.mapConversation)
         } catch {
             let safe = Redaction.scrub(error.localizedDescription)
@@ -25,6 +33,10 @@ extension LibGMBackend {
         count: Int,
         cursor: MessageCursor?
     ) async throws -> MessagesPage {
+        guard !conversationID.rawValue.isEmpty else {
+            libGMLog.notice("fetchMessagesPage skipped for empty conversationID")
+            return MessagesPage(messages: [], nextCursor: nil)
+        }
         let client = try await ensureClient()
         let protoCursor = cursor.map { item -> Client_Cursor in
             var cur = Client_Cursor()
@@ -176,10 +188,11 @@ extension LibGMBackend {
             rcsGroupName: rcsGroupName,
             createRCSGroup: createRCSGroup
         )
-        guard !response.conversation.conversationID.isEmpty else {
+        let normalized = GMIDNormalization.normalized(response.conversation)
+        guard !normalized.conversationID.isEmpty else {
             throw PairingFailure.transport("Phone did not return a conversation for the selected recipient.")
         }
-        return LibGMEventMapper.mapConversation(response.conversation)
+        return LibGMEventMapper.mapConversation(normalized)
     }
 
     static func nextCursor(from response: Client_ListMessagesResponse, mappedCount: Int) -> MessageCursor? {
