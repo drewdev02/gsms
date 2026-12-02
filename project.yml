@@ -9,7 +9,9 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
-    ENABLE_HARDENED_RUNTIME: YES
+    # Ad-hoc signing has no Team ID, so Hardened Runtime Library Validation rejects embedded Sparkle.framework.
+    # Enabled automatically in release.yml when Developer ID signing is configured.
+    ENABLE_HARDENED_RUNTIME: NO
     DEAD_CODE_STRIPPING: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     STRING_CATALOG_GENERATE_SYMBOLS: YES
