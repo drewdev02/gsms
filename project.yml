@@ -25,6 +25,9 @@ settings:
 packages:
   GSMSKit:
     path: GSMSKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.0
 targets:
   GSMS:
     type: application
@@ -37,6 +40,7 @@ targets:
         product: GSMSDomain
       - package: GSMSKit
         product: GSMSData
+      - package: Sparkle
     info:
       path: GSMS/Info.plist
       properties:
@@ -51,6 +55,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).share
             CFBundleURLSchemes: [$(GSMS_URL_SCHEME)]
+        SUFeedURL: https://github.com/drewdev02/gsms/releases/latest/download/appcast.xml
+        SUPublicEDKey: Efl8bdeuSki304KWhj2mGPUjcC/75Ac+MzpmoeKiNtA=
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gsms.mac

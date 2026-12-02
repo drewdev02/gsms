@@ -80,7 +80,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: build/spm
-          key: spm-${{ hashFiles('GSMSKit/Package.swift', 'GSMSKit/Package.resolved', 'GSMSKit/Vendor/swift-gmessages/Package.resolved') }}
+          key: spm-${{ hashFiles('project.yml', 'GSMSKit/Package.swift', 'GSMSKit/Package.resolved', 'GSMSKit/Vendor/swift-gmessages/Package.resolved') }}
 
       - name: App unit tests
         run: |
@@ -136,6 +136,26 @@ jobs:
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             "${EXTRA_ARGS[@]}"
 
+      - name: Re-sign embedded Sparkle components (Developer ID)
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          SIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: |
+          APP_PATH="build/dd/Build/Products/Release/GSMS.app"
+          SPARKLE_B="$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B"
+          for component in \
+            "$SPARKLE_B/XPCServices/Downloader.xpc" \
+            "$SPARKLE_B/XPCServices/Installer.xpc" \
+            "$SPARKLE_B/Autoupdate" \
+            "$SPARKLE_B/Updater.app" \
+            "$APP_PATH/Contents/Frameworks/Sparkle.framework"; do
+            if [[ -e "$component" ]]; then
+              codesign --force --options runtime --timestamp --preserve-metadata=entitlements --sign "$SIGN_IDENTITY" "$component"
+            fi
+          done
+          codesign --force --options runtime --timestamp --preserve-metadata=entitlements --sign "$SIGN_IDENTITY" "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
       - name: Package DMG
         run: |
           mkdir -p dist
@@ -161,6 +181,30 @@ jobs:
             (cd dist && shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$DMG_PATH").sha256")
           fi
 
+      - name: Generate Sparkle appcast (optional)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$SPARKLE_PRIVATE_KEY" ]]; then
+            echo "::warning::SPARKLE_PRIVATE_KEY secret is not set; skipping appcast.xml generation."
+            exit 0
+          fi
+
+          DMG_PATH="dist/GSMS-${{ steps.meta.outputs.version }}-macOS.dmg"
+          TAG="${{ steps.meta.outputs.tag }}"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          rm -f "$NOTES_FILE"
+
+          if [[ "${{ steps.meta.outputs.create_release }}" == "true" ]]; then
+            gh api "repos/${{ github.repository }}/releases/generate-notes" \
+              -f tag_name="$TAG" \
+              --jq .body > "$NOTES_FILE" || rm -f "$NOTES_FILE"
+          fi
+
+          ./scripts/generate-appcast.sh "$DMG_PATH" "dist/appcast.xml" "$TAG" "$NOTES_FILE"
+          rm -f "$NOTES_FILE"
+
       - name: Cleanup signing keychain
         if: always() && steps.signing.outputs.enabled == 'true'
         run: security delete-keychain "${{ steps.signing.outputs.keychain_path }}" || true
@@ -169,9 +213,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: GSMS-${{ steps.meta.outputs.version }}-macOS
-          path: |
-            dist/*.dmg
-            dist/*.sha256
+          path: dist/
 
       - name: Publish GitHub Release
         if: steps.meta.outputs.create_release == 'true'
@@ -183,10 +225,14 @@ jobs:
           if [[ "${{ inputs.prerelease }}" == "true" ]]; then
             PRERELEASE_FLAG+=(--prerelease)
           fi
+          ASSETS=(dist/*.dmg dist/*.sha256)
+          if [[ -f dist/appcast.xml ]]; then
+            ASSETS+=(dist/appcast.xml)
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.dmg dist/*.sha256 --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" dist/*.dmg dist/*.sha256 \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "GSMS $TAG" \
               --generate-notes \
               "${PRERELEASE_FLAG[@]}"

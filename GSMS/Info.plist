@@ -39,5 +39,9 @@
 	<string>GSMS uses Contacts to display contact names and help you start new SMS/RCS conversations.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>GSMS records voice messages with the microphone when you choose to.</string>
+	<key>SUFeedURL</key>
+	<string>https://github.com/drewdev02/gsms/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>Efl8bdeuSki304KWhj2mGPUjcC/75Ac+MzpmoeKiNtA=</string>
 </dict>
 </plist>

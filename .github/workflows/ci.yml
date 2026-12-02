@@ -47,7 +47,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: build/spm
-          key: spm-${{ hashFiles('GSMSKit/Package.swift', 'GSMSKit/Package.resolved', 'GSMSKit/Vendor/swift-gmessages/Package.resolved') }}
+          key: spm-${{ hashFiles('project.yml', 'GSMSKit/Package.swift', 'GSMSKit/Package.resolved', 'GSMSKit/Vendor/swift-gmessages/Package.resolved') }}
 
       - name: App unit tests
         run: |

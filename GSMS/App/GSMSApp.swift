@@ -9,6 +9,7 @@ struct GSMSApp: App {
     @State private var store: ChatStore
     @State private var appLock: AppLockController
     private let isTestHost: Bool
+    private let updates: Updates
 
     init() {
         let runningInTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -59,6 +60,10 @@ struct GSMSApp: App {
 
         _store = State(initialValue: createdStore)
         _appLock = State(initialValue: appLock)
+        updates = Updates.makeForCurrentLaunch(
+            runningInTests: runningInTests,
+            arguments: CommandLine.arguments
+        )
     }
 
     private static func makeNotifier(for store: ChatStore, appLock: AppLockController) -> SystemNotifier {
@@ -152,6 +157,10 @@ struct GSMSApp: App {
 
     @CommandsBuilder
     private var appCommands: some Commands {
+        CommandGroup(after: .appInfo) {
+            CheckForUpdatesItem(updates: updates)
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("New Conversation") {
                 appDelegate.showMainWindow()

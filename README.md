@@ -60,6 +60,7 @@ Launch the `GSMS` target with `-uiTestingDemo -uiTestingPaired` (and optionally 
 | **macOS Integration** | `UNUserNotificationCenter` banners with inline Quick Reply & Mark as Read, Dock unread badge & menu, hide-window-on-close lifecycle, Menu Bar unread popover, global toggle hotkey (`⌘⇧M`), and local password lock with optional Touch ID and auto-lock |
 | **2FA / OTP** | Bilingual OTP detection (`OTPDetector`), toast banner, notification "Copy Code" action, and optional auto-copy with configurable clipboard auto-clear |
 | **Appearance & Diagnostics** | Native Settings (`⌘,`), System/Light/Dark appearance, Comfortable/Compact density, dynamic text zoom, Launch at Login, and redacted connection diagnostics |
+| **Auto-Updates** | Sparkle 2 (`Check for Updates…`, automatic background checks, and EdDSA-verified GitHub Releases in signed Release builds) |
 
 The local app lock protects GSMS screens and notification actions while locked. The launch message snapshot remains a local JSON cache and is not encrypted by the app lock.
 
@@ -126,14 +127,16 @@ xcrun swift-format lint --recursive GSMS GSMSTests GSMSKit/Sources GSMSKit/Tests
 ## Releases & CI/CD
 
 - **CI ([`ci.yml`](.github/workflows/ci.yml)):** Runs SwiftLint, `GSMSKit` package tests, `xcodegen generate`, and `GSMSTests` on every push and pull request using GitHub's `xcode-27` runner.
-- **Release DMG ([`release.yml`](.github/workflows/release.yml)):** Builds a `Release` app bundle, packages `GSMS-<version>-macOS.dmg` + `.sha256` via [`scripts/package-dmg.sh`](scripts/package-dmg.sh), uploads workflow artifacts, and publishes a GitHub Release when pushing a `v*` tag (or running via `workflow_dispatch`).
+- **Release DMG & Sparkle Appcast ([`release.yml`](.github/workflows/release.yml)):** Builds a `Release` app bundle, packages `GSMS-<version>-macOS.dmg` + `.sha256` via [`scripts/package-dmg.sh`](scripts/package-dmg.sh), optionally generates an EdDSA-signed `appcast.xml` via [`scripts/generate-appcast.sh`](scripts/generate-appcast.sh), uploads workflow artifacts, and publishes a GitHub Release when pushing a `v*` tag (or running via `workflow_dispatch`).
   - Without signing secrets, releases use ad-hoc signing (`CODE_SIGN_IDENTITY="-"`).
   - Add `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, and `MACOS_CODESIGN_IDENTITY` (plus `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD` for notarization) in repository secrets to ship Developer ID signed and notarized `.dmg` builds.
+  - Add `SPARKLE_PRIVATE_KEY` (the base64 Ed25519 private seed matching `SUPublicEDKey` in `project.yml` / `GSMS/Info.plist`) in repository secrets so release builds publish `appcast.xml` for in-app Sparkle updates.
 
-To package a `.dmg` locally after building `Release`:
+To package a `.dmg` and generate `appcast.xml` locally after building `Release`:
 
 ```bash
 ./scripts/package-dmg.sh path/to/GSMS.app dist/GSMS-0.1.0-macOS.dmg
+./scripts/generate-appcast.sh dist/GSMS-0.1.0-macOS.dmg dist/appcast.xml v0.1.0
 ```
 
 ## License & Acknowledgments
