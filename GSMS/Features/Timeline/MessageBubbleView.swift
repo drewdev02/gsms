@@ -43,7 +43,6 @@ struct MessageBubbleView: View {
         HStack(alignment: .bottom, spacing: 8) {
             if message.isOutgoing {
                 Spacer(minLength: 80)
-                hoverReactButton
             }
 
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 3) {
@@ -55,6 +54,13 @@ struct MessageBubbleView: View {
                 }
 
                 bubbleSurface
+                    .overlay(alignment: message.isOutgoing ? .leading : .trailing) {
+                        hoverReactButton
+                            .alignmentGuide(message.isOutgoing ? .leading : .trailing) { d in
+                                message.isOutgoing ? d[.trailing] : d[.leading]
+                            }
+                    }
+                    .onHover { isHovering = $0 }
 
                 if !message.isTombstone, !message.reactions.isEmpty {
                     ReactionPillsView(
@@ -72,12 +78,10 @@ struct MessageBubbleView: View {
             .frame(maxWidth: 480, alignment: message.isOutgoing ? .trailing : .leading)
 
             if !message.isOutgoing {
-                hoverReactButton
                 Spacer(minLength: 80)
             }
         }
         .padding(.top, topClusterPadding)
-        .onHover { isHovering = $0 }
         .sheet(isPresented: $showForwardSheet) {
             ForwardMessageSheet(store: store, message: message)
         }
@@ -100,13 +104,18 @@ struct MessageBubbleView: View {
                 showReactionPicker = true
             } label: {
                 Image(systemName: "face.smiling")
-                    .font(.caption)
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
-                    .padding(5)
-                    .background(Circle().fill(Color.secondary.opacity(0.12)))
+                    .padding(6)
+                    .background(Circle().fill(.regularMaterial))
+                    .overlay(Circle().strokeBorder(Color.secondary.opacity(0.2), lineWidth: 0.5))
+                    // Transparent gutter so hover isn't lost between bubble and button.
+                    .padding(message.isOutgoing ? .trailing : .leading, 8)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(isHovering || showReactionPicker ? 1 : 0)
+            .animation(.easeOut(duration: 0.12), value: isHovering)
             .help("Add Reaction")
             .popover(isPresented: $showReactionPicker, arrowEdge: .top) {
                 ReactionPickerPopover { emoji in
