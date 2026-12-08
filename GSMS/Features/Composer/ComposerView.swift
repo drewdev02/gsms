@@ -11,6 +11,7 @@ struct ComposerView: View {
     @State fileprivate var recorder = VoiceRecorderService()
     @State fileprivate var attachmentError: String?
     @State fileprivate var isDropTargeted = false
+    @State fileprivate var inputHeight: CGFloat = 32
 
     fileprivate var draft: Draft {
         store.draftsModel.draft(for: conversation.id)
@@ -160,10 +161,12 @@ struct ComposerView: View {
             ComposerTextView(
                 conversationID: conversation.id,
                 text: binding,
+                contentHeight: $inputHeight,
                 placeholder: placeholder,
                 onSubmit: submitMessage,
                 onPasteAttachments: appendAttachments
             )
+            .frame(height: inputHeight)
         }
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)

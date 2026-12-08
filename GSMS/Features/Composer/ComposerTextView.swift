@@ -18,12 +18,13 @@ enum ComposerKeyPolicy {
 struct ComposerTextView: NSViewRepresentable {
     let conversationID: ConversationID
     @Binding var text: String
+    @Binding var contentHeight: CGFloat
     let placeholder: String
     let onSubmit: () -> Void
     var onPasteAttachments: (([OutgoingAttachment], [String]) -> Void)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, lastConversationID: conversationID)
+        Coordinator(text: $text, height: $contentHeight, lastConversationID: conversationID)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -31,6 +32,9 @@ struct ComposerTextView: NSViewRepresentable {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
+        // Overlay scrollers don't consume width; legacy ones (mouse connected) would make
+        // the real text width narrower than the width measured in sizeThatFits.
+        scrollView.scrollerStyle = .overlay
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
 
@@ -59,6 +63,8 @@ struct ComposerTextView: NSViewRepresentable {
         textView.setAccessibilityLabel(placeholder)
 
         scrollView.documentView = textView
+        scrollView.postsFrameChangedNotifications = true
+        context.coordinator.observe(scrollView: scrollView, textView: textView)
         return scrollView
     }
 
@@ -87,48 +93,69 @@ struct ComposerTextView: NSViewRepresentable {
                 textView.setSelectedRange(NSRange(location: end, length: 0))
             }
             context.coordinator.isApplyingExternalText = false
-            scrollView.invalidateIntrinsicContentSize()
         }
-    }
-
-    func sizeThatFits(
-        _ proposal: ProposedViewSize,
-        nsView scrollView: NSScrollView,
-        context: Context
-    ) -> CGSize? {
-        guard let textView = scrollView.documentView as? NSTextView,
-              let layoutManager = textView.layoutManager,
-              let textContainer = textView.textContainer else {
-            return nil
-        }
-
-        let width = max(120, proposal.width ?? 360)
-        let horizontalInset = textView.textContainerInset.width * 2
-        textContainer.containerSize = NSSize(
-            width: max(40, width - horizontalInset),
-            height: .greatestFiniteMagnitude
-        )
-        layoutManager.ensureLayout(for: textContainer)
-        let usedHeight = layoutManager.usedRect(for: textContainer).height
-        let lineHeight = layoutManager.defaultLineHeight(
-            for: textView.font ?? NSFont.preferredFont(forTextStyle: .body)
-        )
-        let verticalInset = textView.textContainerInset.height * 2
-        let minHeight = ceil(lineHeight + verticalInset)
-        let maxHeight = ceil(lineHeight * 6 + verticalInset)
-        let clamped = min(max(ceil(usedHeight + verticalInset), minHeight), maxHeight)
-        return CGSize(width: width, height: clamped)
+        context.coordinator.heightBinding = $contentHeight
+        context.coordinator.scheduleMeasure()
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var textBinding: Binding<String>
         var lastConversationID: ConversationID
+        var heightBinding: Binding<CGFloat>
         var isApplyingExternalText = false
+        private weak var textView: NSTextView?
+        private weak var scrollView: NSScrollView?
+        private var measureScheduled = false
+        private var frameObserver: NSObjectProtocol?
 
-        init(text: Binding<String>, lastConversationID: ConversationID) {
+        init(text: Binding<String>, height: Binding<CGFloat>, lastConversationID: ConversationID) {
             self.textBinding = text
+            self.heightBinding = height
             self.lastConversationID = lastConversationID
+        }
+
+        func observe(scrollView: NSScrollView, textView: NSTextView) {
+            self.scrollView = scrollView
+            self.textView = textView
+            frameObserver = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: scrollView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleMeasure() }
+            }
+        }
+
+        /// Measures the real laid-out content and publishes the height (asynchronously,
+        /// never from inside a layout pass).
+        func scheduleMeasure() {
+            guard !measureScheduled else { return }
+            measureScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.measureScheduled = false
+                self.measure()
+            }
+        }
+
+        private func measure() {
+            guard let textView, let scrollView,
+                  let layoutManager = textView.layoutManager,
+                  let container = textView.textContainer,
+                  scrollView.contentSize.width > 1 else { return }
+            layoutManager.ensureLayout(for: container)
+            let used = layoutManager.usedRect(for: container).height
+            let font = textView.font ?? NSFont.preferredFont(forTextStyle: .body)
+            let line = layoutManager.defaultLineHeight(for: font)
+            let inset = textView.textContainerInset.height * 2
+            let minHeight = ceil(line + inset)
+            let maxHeight = ceil(line * 6 + inset)
+            let target = min(max(ceil(used + inset), minHeight), maxHeight)
+            if abs(heightBinding.wrappedValue - target) > 0.5 {
+                heightBinding.wrappedValue = target
+            }
+            textView.scrollRangeToVisible(textView.selectedRange())
         }
 
         func textDidChange(_ notification: Notification) {
@@ -137,7 +164,7 @@ struct ComposerTextView: NSViewRepresentable {
                 return
             }
             textBinding.wrappedValue = textView.string
-            textView.enclosingScrollView?.invalidateIntrinsicContentSize()
+            scheduleMeasure()
         }
     }
 }
