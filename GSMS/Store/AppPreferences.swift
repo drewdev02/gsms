@@ -48,10 +48,14 @@ final class AppPreferences {
         static let autoCopyOTPWhileFrontmost = "gsms.pref.autoCopyOTPWhileFrontmost"
         static let otpClipboardClearDelaySeconds = "gsms.pref.otpClearDelaySeconds"
         static let showMenuBarItem = "gsms.pref.showMenuBarItem"
+        static let menuBarPromptAnswered = "gsms.pref.menuBarPromptAnswered"
         static let globalHotKeyEnabled = "gsms.pref.globalHotKeyEnabled"
+        static let globalHotKeyShortcut = "gsms.pref.globalHotKeyShortcut"
         static let hideWindowOnClose = "gsms.pref.hideWindowOnClose"
         static let soundOnNotification = "gsms.pref.soundOnNotification"
     }
+
+    static let fontScaleRange: ClosedRange<Double> = 0.85...2.0
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored var onAccessoryPreferencesChanged: (@MainActor () -> Void)?
@@ -98,9 +102,22 @@ final class AppPreferences {
         }
     }
 
+    /// Whether the "Keep GSMS in the menu bar?" offer has been answered, so it is shown only once.
+    var hasAnsweredMenuBarPrompt: Bool {
+        didSet { defaults.set(hasAnsweredMenuBarPrompt, forKey: Key.menuBarPromptAnswered) }
+    }
+
     var globalHotKeyEnabled: Bool {
         didSet {
             defaults.set(globalHotKeyEnabled, forKey: Key.globalHotKeyEnabled)
+            onAccessoryPreferencesChanged?()
+        }
+    }
+
+    /// The shortcut for the global window toggle. `nil` means the user cleared it.
+    var globalHotKeyShortcut: HotKeyShortcut? {
+        didSet {
+            defaults.set(Self.encode(globalHotKeyShortcut), forKey: Key.globalHotKeyShortcut)
             onAccessoryPreferencesChanged?()
         }
     }
@@ -128,8 +145,10 @@ final class AppPreferences {
         self.autoCopyOTP = defaults.object(forKey: Key.autoCopyOTP) as? Bool ?? true
         self.autoCopyOTPWhileFrontmost = defaults.object(forKey: Key.autoCopyOTPWhileFrontmost) as? Bool ?? false
         self.otpClipboardClearDelaySeconds = defaults.object(forKey: Key.otpClipboardClearDelaySeconds) as? Int ?? 180
-        self.showMenuBarItem = defaults.object(forKey: Key.showMenuBarItem) as? Bool ?? true
-        self.globalHotKeyEnabled = defaults.object(forKey: Key.globalHotKeyEnabled) as? Bool ?? true
+        self.showMenuBarItem = defaults.object(forKey: Key.showMenuBarItem) as? Bool ?? false
+        self.hasAnsweredMenuBarPrompt = defaults.object(forKey: Key.menuBarPromptAnswered) as? Bool ?? false
+        self.globalHotKeyEnabled = defaults.object(forKey: Key.globalHotKeyEnabled) as? Bool ?? false
+        self.globalHotKeyShortcut = Self.decode(defaults.data(forKey: Key.globalHotKeyShortcut))
         self.hideWindowOnClose = defaults.object(forKey: Key.hideWindowOnClose) as? Bool ?? true
         self.soundOnNotification = defaults.object(forKey: Key.soundOnNotification) as? Bool ?? true
     }
@@ -142,13 +161,33 @@ final class AppPreferences {
         autoCopyOTP = true
         autoCopyOTPWhileFrontmost = false
         otpClipboardClearDelaySeconds = 180
-        showMenuBarItem = true
-        globalHotKeyEnabled = true
+        showMenuBarItem = false
+        hasAnsweredMenuBarPrompt = false
+        globalHotKeyEnabled = false
+        globalHotKeyShortcut = .defaultShortcut
         hideWindowOnClose = true
         soundOnNotification = true
     }
 
     static func clampFontScale(_ value: Double) -> Double {
-        min(max(value, 0.85), 1.45)
+        min(max(value, fontScaleRange.lowerBound), fontScaleRange.upperBound)
+    }
+
+    /// The stored hot key settings, for code that runs without an `AppPreferences` instance.
+    static func storedGlobalHotKey(defaults: UserDefaults) -> (enabled: Bool, shortcut: HotKeyShortcut?) {
+        let enabled = defaults.object(forKey: Key.globalHotKeyEnabled) as? Bool ?? false
+        return (enabled, decode(defaults.data(forKey: Key.globalHotKeyShortcut)))
+    }
+
+    /// Missing data means the default shortcut; empty data means the user cleared it.
+    private static func decode(_ data: Data?) -> HotKeyShortcut? {
+        guard let data else { return .defaultShortcut }
+        if data.isEmpty { return nil }
+        return (try? JSONDecoder().decode(HotKeyShortcut.self, from: data)) ?? .defaultShortcut
+    }
+
+    private static func encode(_ shortcut: HotKeyShortcut?) -> Data {
+        guard let shortcut else { return Data() }
+        return (try? JSONEncoder().encode(shortcut)) ?? Data()
     }
 }

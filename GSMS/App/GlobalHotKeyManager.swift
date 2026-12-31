@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import Foundation
+import Observation
 
 private final class HotKeyHandlerBox: @unchecked Sendable {
     let trigger: @MainActor () -> Void
@@ -9,26 +10,43 @@ private final class HotKeyHandlerBox: @unchecked Sendable {
     }
 }
 
+/// Tells Settings whether the global shortcut is in use by another app.
+@MainActor
+@Observable
+final class HotKeyRegistrationStatus {
+    static let shared = HotKeyRegistrationStatus()
+    var isRegistrationFailed = false
+}
+
 @MainActor
 final class GlobalHotKeyManager {
     private nonisolated(unsafe) var hotKeyRef: EventHotKeyRef?
     private nonisolated(unsafe) var eventHandlerRef: EventHandlerRef?
     private let callbackBox: HotKeyHandlerBox
+    private let defaults: UserDefaults
+    private var registeredShortcut: HotKeyShortcut?
 
     private var isTestHost: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    init(onTrigger: @escaping @MainActor () -> Void) {
+    /// Reads the shortcut from `defaults`, which is where `AppPreferences` stores it in the app.
+    init(onTrigger: @escaping @MainActor () -> Void, defaults: UserDefaults = .standard) {
         self.callbackBox = HotKeyHandlerBox(trigger: onTrigger)
+        self.defaults = defaults
     }
 
+    /// Registers the stored shortcut when `enabled` is true and unregisters it otherwise.
+    /// Calling it again after the shortcut changed re-registers with the new combination.
     func setEnabled(_ enabled: Bool) {
         guard !isTestHost else { return }
-        if enabled {
-            registerIfNeeded()
-        } else {
-            unregister()
+        let target = enabled ? AppPreferences.storedGlobalHotKey(defaults: defaults).shortcut : nil
+        if target == registeredShortcut {
+            return
+        }
+        unregister()
+        if let target {
+            register(target)
         }
     }
 
@@ -50,10 +68,10 @@ final class GlobalHotKeyManager {
             RemoveEventHandler(eventHandlerRef)
             self.eventHandlerRef = nil
         }
+        registeredShortcut = nil
     }
 
-    private func registerIfNeeded() {
-        guard hotKeyRef == nil else { return }
+    private func register(_ shortcut: HotKeyShortcut) {
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
@@ -68,14 +86,17 @@ final class GlobalHotKeyManager {
             userData,
             &handler
         )
-        guard installStatus == noErr else { return }
+        guard installStatus == noErr else {
+            HotKeyRegistrationStatus.shared.isRegistrationFailed = true
+            return
+        }
         eventHandlerRef = handler
 
         var newHotKeyRef: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: 0x4753_4D53, id: 1) // "GSMS"
         let registerStatus = RegisterEventHotKey(
-            UInt32(kVK_ANSI_M),
-            UInt32(cmdKey | shiftKey),
+            shortcut.keyCode,
+            shortcut.modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
@@ -83,8 +104,12 @@ final class GlobalHotKeyManager {
         )
         if registerStatus == noErr {
             hotKeyRef = newHotKeyRef
+            registeredShortcut = shortcut
+            HotKeyRegistrationStatus.shared.isRegistrationFailed = false
         } else {
+            // Carbon reports a conflict with a shortcut another app has registered as an error.
             unregister()
+            HotKeyRegistrationStatus.shared.isRegistrationFailed = true
         }
     }
 

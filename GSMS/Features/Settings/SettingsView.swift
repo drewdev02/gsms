@@ -57,6 +57,7 @@ private struct GeneralSettingsTab: View {
     @Bindable var preferences: AppPreferences
     @State private var launchAtLogin = false
     @State private var launchStatusMessage: String?
+    @State private var showResetConfirmation = false
 
     var body: some View {
         Form {
@@ -72,16 +73,29 @@ private struct GeneralSettingsTab: View {
 
             Section("Menu Bar & Hotkey") {
                 Toggle("Show GSMS icon in menu bar", isOn: $preferences.showMenuBarItem)
-                Toggle("Global window toggle hotkey (⌘⇧M)", isOn: $preferences.globalHotKeyEnabled)
+                Toggle("Show or hide the window with a global shortcut", isOn: $preferences.globalHotKeyEnabled)
+                HotKeyRecorderView(preferences: preferences)
             }
 
             Section {
-                Button("Reset All Preferences to Defaults") {
-                    preferences.resetToDefaults()
+                Button("Reset All Preferences to Defaults…") {
+                    showResetConfirmation = true
                 }
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog(
+            "Reset all preferences to their defaults?",
+            isPresented: $showResetConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Reset Preferences", role: .destructive) {
+                preferences.resetToDefaults()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your messages aren't deleted and you stay signed in.")
+        }
         .onAppear {
             refreshLaunchAtLoginState()
         }
@@ -139,10 +153,14 @@ private struct AppearanceSettingsTab: View {
 
             Section("Text Size") {
                 HStack {
-                    Slider(value: $preferences.fontScale, in: 0.85...1.45, step: 0.05)
+                    Slider(value: $preferences.fontScale, in: AppPreferences.fontScaleRange, step: 0.05) {
+                        Text("Text size")
+                    }
+                    .labelsHidden()
+                    .accessibilityValue("\(Int((preferences.fontScale * 100).rounded())) percent")
                     Text("\(Int((preferences.fontScale * 100).rounded()))%")
                         .monospacedDigit()
-                        .frame(width: 44, alignment: .trailing)
+                        .frame(width: 52, alignment: .trailing)
                     Button("Reset") {
                         preferences.fontScale = 1.0
                     }
