@@ -49,6 +49,41 @@ struct MacContactsResolverTests {
         #expect(merged.contains { $0.name == "Jordan Kim" })
     }
 
+    @Test func mergeKeepsAddressBookPhotoForEnrichedGoogleContact() {
+        let photo = Data([0xAB, 0xCD])
+        let gmContacts = [
+            Contact(id: "gm-1", participantID: "part-1", name: "+15551234567", phoneNumber: "+15551234567"),
+        ]
+        let macContacts = [
+            Contact(
+                id: "cn-1",
+                name: "Alex Rivera",
+                phoneNumber: "5551234567",
+                formattedNumber: "(555) 123-4567",
+                imageData: photo
+            ),
+        ]
+
+        let merged = MacContactsResolver.merge(gmContacts: gmContacts, macContacts: macContacts)
+        #expect(merged.count == 1)
+        #expect(merged.first?.name == "Alex Rivera")
+        #expect(merged.first?.imageData == photo)
+        #expect(merged.first?.participantID == "part-1")
+    }
+
+    @Test func mergePrefersGoogleContactPhotoWhenBothHaveOne() {
+        let googlePhoto = Data([0x01])
+        let gmContacts = [
+            Contact(id: "gm-1", name: "Alex", phoneNumber: "5551234567", imageData: googlePhoto),
+        ]
+        let macContacts = [
+            Contact(id: "cn-1", name: "Alex Rivera", phoneNumber: "5551234567", imageData: Data([0x02])),
+        ]
+
+        let merged = MacContactsResolver.merge(gmContacts: gmContacts, macContacts: macContacts)
+        #expect(merged.first?.imageData == googlePhoto)
+    }
+
     @Test func fetchContactsReturnsEmptyGracefullyWhenPermissionDeniedOrRestricted() async {
         let recorder = CallRecorder()
         let deniedResolver = MacContactsResolver(

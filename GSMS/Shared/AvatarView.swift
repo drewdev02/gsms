@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum AvatarInitials {
@@ -35,6 +36,27 @@ enum AvatarInitials {
     }
 }
 
+/// Decoded contact photos, keyed by their bytes, so scrolling a long list doesn't decode each photo again.
+@MainActor
+enum AvatarImageCache {
+    private static let images: NSCache<NSData, NSImage> = {
+        let cache = NSCache<NSData, NSImage>()
+        cache.countLimit = 300
+        return cache
+    }()
+
+    static func image(for data: Data?) -> NSImage? {
+        guard let data, !data.isEmpty else { return nil }
+        let key = data as NSData
+        if let cached = images.object(forKey: key) {
+            return cached
+        }
+        guard let image = NSImage(data: data) else { return nil }
+        images.setObject(image, forKey: key)
+        return image
+    }
+}
+
 struct AvatarView: View {
     let title: String
     let hexColor: String?
@@ -46,19 +68,26 @@ struct AvatarView: View {
         let background = AvatarInitials.color(fromHex: hexColor)
             ?? AvatarInitials.fallbackColor(for: title)
         ZStack {
-            Circle()
-                .fill(background.gradient)
-            if isGroup {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(.white)
+            if !isGroup, let photo = AvatarImageCache.image(for: imageData) {
+                Image(nsImage: photo)
+                    .resizable()
+                    .scaledToFill()
             } else {
-                Text(AvatarInitials.initials(for: title))
-                    .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+                Circle()
+                    .fill(background.gradient)
+                if isGroup {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: size * 0.42, weight: .semibold))
+                        .foregroundStyle(.white)
+                } else {
+                    Text(AvatarInitials.initials(for: title))
+                        .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
             }
         }
         .frame(width: size, height: size)
+        .clipShape(Circle())
         .accessibilityHidden(true)
     }
 }

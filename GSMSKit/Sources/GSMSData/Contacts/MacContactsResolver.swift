@@ -64,7 +64,8 @@ public struct MacContactsResolver: ContactsResolving {
                     name: enrichedName,
                     phoneNumber: existing.phoneNumber,
                     formattedNumber: existing.formattedNumber ?? mac.formattedNumber,
-                    avatarHexColor: existing.avatarHexColor ?? mac.avatarHexColor
+                    avatarHexColor: existing.avatarHexColor ?? mac.avatarHexColor,
+                    imageData: existing.imageData ?? mac.imageData
                 )
             } else {
                 result.append(mac)
@@ -89,6 +90,7 @@ public struct MacContactsResolver: ContactsResolving {
             CNContactFamilyNameKey as CNKeyDescriptor,
             CNContactOrganizationNameKey as CNKeyDescriptor,
             CNContactPhoneNumbersKey as CNKeyDescriptor,
+            CNContactThumbnailImageDataKey as CNKeyDescriptor,
         ]
         let request = CNContactFetchRequest(keysToFetch: keys)
         var collected: [Contact] = []
@@ -97,6 +99,7 @@ public struct MacContactsResolver: ContactsResolving {
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
             let displayName = fullName.isEmpty ? cnContact.organizationName : fullName
+            let thumbnail = cnContact.thumbnailImageData
             for labeledPhone in cnContact.phoneNumbers {
                 let raw = labeledPhone.value.stringValue
                 let normalized = PhoneNormalization.normalize(raw)
@@ -108,7 +111,8 @@ public struct MacContactsResolver: ContactsResolving {
                         name: displayName.isEmpty ? raw : displayName,
                         phoneNumber: normalized,
                         formattedNumber: raw,
-                        avatarHexColor: nil
+                        avatarHexColor: nil,
+                        imageData: thumbnail
                     )
                 )
             }
