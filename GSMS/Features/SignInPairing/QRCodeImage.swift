@@ -9,7 +9,7 @@ struct QRCodeImage: View {
 
     var body: some View {
         if let image = makeCGImage() {
-            Image(decorative: image, scale: 1.0)
+            Image(image, scale: 1.0, label: Text("Pairing QR code"))
                 .interpolation(.none)
                 .resizable()
                 .scaledToFit()
@@ -19,6 +19,7 @@ struct QRCodeImage: View {
             Image(systemName: "qrcode")
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
+                .accessibilityLabel("Pairing QR code unavailable")
         }
     }
 
