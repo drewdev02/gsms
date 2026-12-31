@@ -34,20 +34,41 @@ enum AttachmentPresentation {
 }
 
 struct AttachmentBubbleView: View {
+    /// Where the attachment is in its download.
+    enum LoadState: Equatable {
+        case loading
+        case loaded(URL)
+        case failed
+    }
+
     @Bindable var store: ChatStore
     let message: Message
     let attachment: Attachment
     let isOutgoing: Bool
 
-    @State private var localURL: URL?
-    @State private var decodedImage: NSImage?
-    @State private var isLoading = false
+    @State var loadState: LoadState = .loading
+    @State var decodedImage: NSImage?
 
-    private var needsFullSize: Bool {
+    var needsFullSize: Bool {
         if case .remote(_, _, let flag) = attachment.source {
             return flag
         }
         return false
+    }
+
+    var localURL: URL? {
+        if case .loaded(let url) = loadState { return url }
+        return nil
+    }
+
+    var fontScale: Double { store.preferences.fontScale }
+
+    var accessibleName: String {
+        MessagePresentation.attachmentLabel(
+            kind: attachment.kind,
+            senderName: message.senderName,
+            isOutgoing: isOutgoing
+        )
     }
 
     var body: some View {
@@ -73,39 +94,23 @@ struct AttachmentBubbleView: View {
             height: attachment.height
         )
         ZStack(alignment: .bottomTrailing) {
-            if let decodedImage {
-                let imageView = Image(nsImage: decodedImage)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: size.width, height: size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .onTapGesture {
-                        if let localURL {
-                            QuickLookCoordinator.shared.preview(url: localURL)
-                        }
-                    }
-
-                if let localURL {
-                    imageView
-                        .draggable(localURL)
-                        .contextMenu { attachmentContextMenu(for: localURL) }
-                } else {
-                    imageView
+            if let decodedImage, let localURL {
+                Button {
+                    QuickLookCoordinator.shared.preview(url: localURL)
+                } label: {
+                    Image(nsImage: decodedImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                .buttonStyle(.plain)
+                .draggable(localURL)
+                .contextMenu { attachmentContextMenu(for: localURL) }
+                .accessibilityLabel(accessibleName)
+                .accessibilityHint("Opens in Quick Look")
             } else {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.secondary.opacity(0.16))
-                    .frame(width: size.width, height: size.height)
-                    .overlay {
-                        if isLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "photo")
-                                .font(.title2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                imagePlaceholder(size: size)
             }
 
             if needsFullSize {
@@ -120,90 +125,28 @@ struct AttachmentBubbleView: View {
     }
 
     @ViewBuilder
-    private var audioContent: some View {
-        if let localURL {
-            AudioPlayerBubbleView(url: localURL, isOutgoing: isOutgoing)
-                .contextMenu { attachmentContextMenu(for: localURL) }
-        } else if isLoading {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Loading audio…")
-                    .font(.caption)
-                    .foregroundStyle(isOutgoing ? Color.white.opacity(0.85) : .secondary)
-            }
-            .padding(.vertical, 6)
-        } else {
-            HStack(spacing: 8) {
-                Image(systemName: "waveform.slash")
-                    .foregroundStyle(isOutgoing ? Color.white.opacity(0.85) : .secondary)
-                Text("Audio unavailable")
-                    .font(.caption)
-                    .foregroundStyle(isOutgoing ? Color.white.opacity(0.85) : .secondary)
-                Button("Retry") {
-                    Task { await loadAttachment() }
+    private func imagePlaceholder(size: CGSize) -> some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Color.secondary.opacity(0.16))
+            .frame(width: size.width, height: size.height)
+            .overlay {
+                switch loadState {
+                case .loading:
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Loading photo")
+                case .failed:
+                    failureContent(for: .image)
+                case .loaded:
+                    Image(systemName: "photo")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.link)
-                .font(.caption.weight(.semibold))
             }
-            .padding(.vertical, 6)
-        }
     }
 
     @ViewBuilder
-    private var fileCardContent: some View {
-        let card = HStack(spacing: 10) {
-            Image(systemName: attachment.kind == .video ? "film" : "doc.fill")
-                .font(.title3)
-                .foregroundStyle(isOutgoing ? .white : Color.accentColor)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(attachment.fileName)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(isOutgoing ? .white : .primary)
-                    .lineLimit(1)
-                Text(AttachmentPresentation.displaySubtitle(for: attachment))
-                    .font(.caption2)
-                    .foregroundStyle(isOutgoing ? Color.white.opacity(0.8) : .secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            if isLoading {
-                ProgressView()
-                    .controlSize(.small)
-            } else if let localURL {
-                Button {
-                    saveAttachment(from: localURL)
-                } label: {
-                    Image(systemName: "arrow.down.circle")
-                        .foregroundStyle(isOutgoing ? .white : Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .help("Save File")
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(minWidth: 210, maxWidth: 290)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isOutgoing ? Color.black.opacity(0.16) : Color.secondary.opacity(0.12))
-        )
-
-        if let localURL {
-            card
-                .onTapGesture { QuickLookCoordinator.shared.preview(url: localURL) }
-                .draggable(localURL)
-                .contextMenu { attachmentContextMenu(for: localURL) }
-        } else {
-            card
-        }
-    }
-
-    @ViewBuilder
-    private func attachmentContextMenu(for url: URL) -> some View {
+    func attachmentContextMenu(for url: URL) -> some View {
         Button {
             QuickLookCoordinator.shared.preview(url: url)
         } label: {
@@ -217,20 +160,28 @@ struct AttachmentBubbleView: View {
         }
     }
 
-    private func loadAttachment() async {
-        isLoading = true
-        defer { isLoading = false }
+    func loadAttachment() async {
+        loadState = .loading
         let url = await store.loadAttachmentURL(for: attachment)
-        localURL = url
-        if attachment.kind == .image, let url {
-            let loaded = await Task.detached(priority: .userInitiated) {
-                NSImage(contentsOf: url)
-            }.value
-            decodedImage = loaded
+        // A cancelled load (the row scrolled away) is not a failure; the next appearance tries again.
+        if Task.isCancelled { return }
+        guard let url else {
+            loadState = .failed
+            return
         }
+        guard attachment.kind == .image else {
+            loadState = .loaded(url)
+            return
+        }
+        let image = await Task.detached(priority: .userInitiated) {
+            NSImage(contentsOf: url)
+        }.value
+        if Task.isCancelled { return }
+        decodedImage = image
+        loadState = image == nil ? .failed : .loaded(url)
     }
 
-    private func saveAttachment(from sourceURL: URL) {
+    func saveAttachment(from sourceURL: URL) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = attachment.fileName
         if let type = UTType(mimeType: attachment.mimeType) {

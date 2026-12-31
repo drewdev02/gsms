@@ -4,6 +4,7 @@ import SwiftUI
 struct ReactionPillsView: View {
     let reactions: [MessageReaction]
     let myParticipantID: String
+    let fontScale: Double
     let onToggle: (String) -> Void
 
     var body: some View {
@@ -15,10 +16,10 @@ struct ReactionPillsView: View {
                 } label: {
                     HStack(spacing: 3) {
                         Text(reaction.emoji)
-                            .font(.caption)
+                            .font(.scaled(.caption1, by: fontScale))
                         if reaction.count > 1 {
                             Text("\(reaction.count)")
-                                .font(.caption2.weight(.semibold))
+                                .font(.scaled(.caption2, by: fontScale, weight: .semibold))
                                 .monospacedDigit()
                         }
                     }
@@ -35,6 +36,9 @@ struct ReactionPillsView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(MessagePresentation.reactionLabel(for: reaction, myParticipantID: myParticipantID))
+                .accessibilityHint(isSelected ? "Removes your reaction" : "Adds your reaction")
+                .help(isSelected ? "Remove \(reaction.emoji)" : "Add \(reaction.emoji)")
             }
         }
     }

@@ -7,6 +7,7 @@ struct ForwardMessageSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var searchQuery = ""
+    @FocusState private var isSearchFocused: Bool
 
     private var candidateConversations: [Conversation] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -32,6 +33,8 @@ struct ForwardMessageSheet: View {
 
             TextField("Search conversations…", text: $searchQuery)
                 .textFieldStyle(.roundedBorder)
+                .focused($isSearchFocused)
+                .task { isSearchFocused = true }
 
             List(candidateConversations) { conversation in
                 Button {
@@ -46,7 +49,8 @@ struct ForwardMessageSheet: View {
                             title: conversation.title,
                             hexColor: conversation.avatarHexColor,
                             isGroup: conversation.isGroup,
-                            size: 28
+                            size: 28,
+                            imageData: store.avatarImageData(for: conversation)
                         )
                         VStack(alignment: .leading, spacing: 2) {
                             Text(conversation.title)
@@ -71,6 +75,7 @@ struct ForwardMessageSheet: View {
         }
         .padding(16)
         .frame(width: 380, height: 420)
+        .defaultFocus($isSearchFocused, true)
     }
 
     private var previewBanner: some View {

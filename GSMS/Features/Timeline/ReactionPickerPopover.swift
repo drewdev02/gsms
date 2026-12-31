@@ -2,71 +2,66 @@ import AppKit
 import SwiftUI
 
 struct ReactionPickerPopover: View {
-    static let quickEmojis = ["❤️", "👍", "👎", "😂", "😮", "😢"]
+    struct QuickEmoji: Identifiable {
+        let emoji: String
+        let name: String
+        var id: String { emoji }
+    }
+
+    static let quickEmojis: [QuickEmoji] = [
+        QuickEmoji(emoji: "❤️", name: "Red heart"),
+        QuickEmoji(emoji: "👍", name: "Thumbs up"),
+        QuickEmoji(emoji: "👎", name: "Thumbs down"),
+        QuickEmoji(emoji: "😂", name: "Face with tears of joy"),
+        QuickEmoji(emoji: "😮", name: "Face with open mouth"),
+        QuickEmoji(emoji: "😢", name: "Crying face"),
+    ]
 
     let onSelectEmoji: (String) -> Void
 
-    @State private var showCustomInput = false
-    @State private var customEmoji = ""
+    @State private var isShowingPicker = false
+    @State private var pickedText = ""
+    @FocusState private var isCaptureFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                ForEach(Self.quickEmojis, id: \.self) { emoji in
+                ForEach(Self.quickEmojis) { item in
                     Button {
-                        onSelectEmoji(emoji)
+                        onSelectEmoji(item.emoji)
                     } label: {
-                        Text(emoji)
+                        Text(item.emoji)
                             .font(.title3)
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(Color.secondary.opacity(0.12)))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(item.name)
+                    .help(item.name)
                 }
 
-                Button {
-                    showCustomInput.toggle()
-                } label: {
-                    Image(systemName: "plus.circle")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
+                Button("More…") {
+                    isShowingPicker = true
+                    NSApp.orderFrontCharacterPalette(nil)
                 }
-                .buttonStyle(.plain)
-                .help("Custom Emoji")
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Choose another emoji in the emoji picker")
             }
 
-            if showCustomInput {
-                HStack(spacing: 6) {
-                    TextField("Paste emoji", text: $customEmoji)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 110)
-                        .onSubmit { submitCustom() }
-
-                    Button("Add") {
-                        submitCustom()
+            if isShowingPicker {
+                TextField("Emoji from the picker", text: $pickedText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 220)
+                    .focused($isCaptureFocused)
+                    .task { isCaptureFocused = true }
+                    .onChange(of: pickedText) { _, newText in
+                        guard let emoji = MessagePresentation.pickedEmoji(from: newText) else { return }
+                        pickedText = ""
+                        onSelectEmoji(emoji)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(customEmoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    Button {
-                        NSApp.orderFrontCharacterPalette(nil)
-                    } label: {
-                        Image(systemName: "face.smiling")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Open Emoji Picker")
-                }
             }
         }
         .padding(10)
-    }
-
-    private func submitCustom() {
-        let trimmed = customEmoji.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return }
-        onSelectEmoji(String(first))
     }
 }
