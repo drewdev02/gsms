@@ -106,12 +106,10 @@ struct ConversationRowFormatterTests {
         #expect(after == "Yesterday")
     }
 
-    @Test func nextDayStartIsTheFollowingMidnight() {
+    @Test func dayStartsBeginTodaySoTheFirstLabelIsNotADayAhead() {
         let now = Self.date(2026, 12, 31, 10, 0)
-        #expect(
-            ConversationRowFormatter.nextDayStart(after: now, calendar: Self.calendar)
-                == Self.date(2027, 1, 1, 0, 0)
-        )
+        let starts = ConversationRowFormatter.dayStarts(from: now, calendar: Self.calendar, count: 2)
+        #expect(starts == [Self.date(2026, 12, 31, 0, 0), Self.date(2027, 1, 1, 0, 0)])
     }
 
     @Test func accessibilityLabelCombinesStateAndDate() {

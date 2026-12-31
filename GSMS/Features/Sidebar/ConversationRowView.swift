@@ -43,13 +43,11 @@ enum ConversationRowFormatter {
         )
     }
 
-    /// The next midnight after `now`, when the date text changes for rows dated today or yesterday.
-    static func nextDayStart(after now: Date, calendar: Calendar) -> Date {
-        calendar.nextDate(
-            after: now,
-            matching: DateComponents(hour: 0, minute: 0, second: 0),
-            matchingPolicy: .nextTime
-        ) ?? now.addingTimeInterval(86_400)
+    /// The start of today and of the days after it, when the date text changes. It must start in the past:
+    /// a timeline shows its first entry at once, even if that entry is still in the future.
+    static func dayStarts(from now: Date, calendar: Calendar, count: Int = 30) -> [Date] {
+        let today = calendar.startOfDay(for: now)
+        return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
     }
 
     /// One spoken label for the row: name, unread state, pinned, muted, archived, last message, date.
@@ -151,9 +149,9 @@ struct ConversationRowView: View {
 
     /// Re-renders at each midnight so "Today", "Yesterday" and weekday labels roll over without a per-second tick.
     private var dateLabel: some View {
-        let midnight = ConversationRowFormatter.nextDayStart(after: .now, calendar: .current)
+        let dayStarts = ConversationRowFormatter.dayStarts(from: .now, calendar: .current)
         // Qualified because the app has its own `TimelineView` for the chat timeline.
-        return SwiftUI.TimelineView(PeriodicTimelineSchedule(from: midnight, by: 86_400)) { context in
+        return SwiftUI.TimelineView(.explicit(dayStarts)) { context in
             Text(
                 ConversationRowFormatter.dateText(
                     for: conversation.lastMessageAt,

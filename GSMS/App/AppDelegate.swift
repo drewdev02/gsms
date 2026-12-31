@@ -168,12 +168,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         syncAppLockActivity()
     }
 
+    /// SwiftUI quits a single-window app when its window goes away, which would also stop notifications.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !(store?.preferences.hideWindowOnClose ?? true)
+    }
+
     func applicationShouldHandleReopen(
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
         showMainWindow()
-        return false
+        // If macOS restored the app without its window there is nothing to show yet: let SwiftUI open it.
+        return mainWindow == nil
     }
 
     private func syncFocusState() {

@@ -23,7 +23,12 @@ struct TimelineFindBar: View {
                 .focused($isFieldFocused)
                 .accessibilityLabel("Find in conversation")
                 .onSubmit { onStep(1) }
-                .task(id: focusTrigger) { isFieldFocused = true }
+                .task(id: focusTrigger) {
+                    // The field isn't in the window yet when the bar first appears, and focus set then is lost.
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled else { return }
+                    isFieldFocused = true
+                }
 
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(matchCount == 0 ? "No matches" : "\(min(activeIndex + 1, matchCount)) of \(matchCount)")

@@ -42,6 +42,39 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            folderPicker
+            conversationList
+            if showsMenuBarOffer {
+                MenuBarOfferCard(preferences: store.preferences)
+            }
+        }
+        .searchable(text: searchBinding, prompt: "Search messages or contacts")
+        .searchFocused($isSearchFocused)
+        .onChange(of: store.sidebarSearchFocusTrigger) { _, _ in
+            isSearchFocused = true
+        }
+        .task(id: trimmedQuery) {
+            await refreshMessageSearch()
+        }
+        .alert(
+            "Delete Conversation?",
+            isPresented: deleteConfirmationBinding,
+            presenting: pendingDeletion
+        ) { conversation in
+            Button("Delete", role: .destructive) {
+                store.conversationPendingDeletionID = nil
+                Task { await store.deleteConversation(conversation.id) }
+            }
+            Button("Cancel", role: .cancel) {
+                store.conversationPendingDeletionID = nil
+            }
+        } message: { conversation in
+            Text("\"\(conversation.title)\" will be deleted from this Mac and from your Android phone.")
+        }
+    }
+
+    private var conversationList: some View {
         List(selection: selectionBinding) {
             if isSearching {
                 if !model.filtered.isEmpty {
@@ -59,10 +92,12 @@ struct SidebarView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        // A row, because sidebar lists don't draw section footers.
+                        Text("Searches messages loaded on this Mac.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     } header: {
                         Text("Messages")
-                    } footer: {
-                        Text("Searches messages loaded on this Mac.")
                     }
                 }
             } else {
@@ -70,39 +105,8 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .searchable(text: searchBinding, prompt: "Search messages or contacts")
-        .searchFocused($isSearchFocused)
-        .onChange(of: store.sidebarSearchFocusTrigger) { _, _ in
-            isSearchFocused = true
-        }
-        .task(id: trimmedQuery) {
-            await refreshMessageSearch()
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            folderPicker
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsMenuBarOffer {
-                MenuBarOfferCard(preferences: store.preferences)
-            }
-        }
         .overlay {
             emptyOverlay
-        }
-        .alert(
-            "Delete Conversation?",
-            isPresented: deleteConfirmationBinding,
-            presenting: pendingDeletion
-        ) { conversation in
-            Button("Delete", role: .destructive) {
-                store.conversationPendingDeletionID = nil
-                Task { await store.deleteConversation(conversation.id) }
-            }
-            Button("Cancel", role: .cancel) {
-                store.conversationPendingDeletionID = nil
-            }
-        } message: { conversation in
-            Text("\"\(conversation.title)\" will be deleted from this Mac and from your Android phone.")
         }
     }
 

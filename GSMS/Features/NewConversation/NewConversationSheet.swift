@@ -63,6 +63,12 @@ struct NewConversationSheet: View {
         }
         .frame(minWidth: 430, idealWidth: 460, minHeight: 440, idealHeight: 490)
         .defaultFocus($focusedField, .recipients)
+        .task {
+            // With keyboard navigation on, the sheet focuses Cancel first; take focus once it is on screen.
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
+            focusedField = .recipients
+        }
         .onChange(of: query) { _, _ in
             highlightedSuggestion = nil
         }

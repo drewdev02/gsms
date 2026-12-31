@@ -153,6 +153,8 @@ struct GSMSApp: App {
             )
         }
         .defaultSize(width: 1040, height: 680)
+        // Always start with the window: the menu bar icon that could reopen it is off by default.
+        .defaultLaunchBehavior(.presented)
 
         Settings {
             SettingsView(store: store, appLock: appLock)

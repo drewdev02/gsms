@@ -11,18 +11,16 @@ struct MenuBarOfferCard: View {
             Text("The menu bar icon shows your unread count and opens GSMS from anywhere.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(3)
             HStack {
                 Spacer()
                 Button("Not Now") {
                     preferences.hasAnsweredMenuBarPrompt = true
                 }
-                .keyboardShortcut(.cancelAction)
                 Button("Show in Menu Bar") {
                     preferences.showMenuBarItem = true
                     preferences.hasAnsweredMenuBarPrompt = true
                 }
-                .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
             }
             .controlSize(.small)

@@ -96,7 +96,12 @@ struct TimelineView: View {
                 handleCommandRequest(proxy: proxy)
             }
             .onExitCommand {
-                store.focusedMessageID = nil
+                if store.isPresentingTimelineSearch {
+                    store.isPresentingTimelineSearch = false
+                    store.timelineSearchQuery = ""
+                } else {
+                    store.focusedMessageID = nil
+                }
             }
             .overlay {
                 if isDropTargeted {
