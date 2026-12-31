@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TypingIndicatorBubble: View {
     let senderLabel: String
+    let fontScale: Double
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulseStep = 0
@@ -11,7 +12,7 @@ struct TypingIndicatorBubble: View {
             VStack(alignment: .leading, spacing: 3) {
                 if !senderLabel.isEmpty {
                     Text(senderLabel)
-                        .font(.caption2)
+                        .font(.scaled(.caption2, by: fontScale))
                         .foregroundStyle(.secondary)
                         .padding(.leading, 4)
                 }

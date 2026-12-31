@@ -4,6 +4,7 @@ import SwiftUI
 struct LinkPreviewCardView: View {
     let url: URL
     let isOutgoing: Bool
+    let fontScale: Double
     var metadataStore: LinkMetadataStore = .shared
 
     var body: some View {
@@ -40,12 +41,11 @@ struct LinkPreviewCardView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title)
-                        .font(.caption.weight(.semibold))
+                        .font(.scaled(.caption1, by: fontScale, weight: .semibold))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Text(item.host)
-                        .font(.caption2)
-                        .opacity(0.75)
+                        .font(.scaled(.caption2, by: fontScale))
                         .lineLimit(1)
                 }
 
@@ -60,5 +60,7 @@ struct LinkPreviewCardView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Link preview: \(item.title), \(item.host)")
+        .accessibilityHint("Opens the link in your browser")
     }
 }

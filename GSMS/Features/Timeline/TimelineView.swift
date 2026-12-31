@@ -1,3 +1,4 @@
+import AppKit
 import GSMSDomain
 import SwiftUI
 import UniformTypeIdentifiers
@@ -21,13 +22,18 @@ struct TimelineView: View {
     @Bindable var store: ChatStore
     let conversation: Conversation
 
-    @State fileprivate var isNearBottom = true
-    @State fileprivate var anchorMessageID: MessageID?
-    @State fileprivate var isDropTargeted = false
-    @State fileprivate var activeMatchIndex = 0
-    @FocusState fileprivate var isFindFieldFocused: Bool
+    @State var isNearBottom = true
+    @State var anchorMessageID: MessageID?
+    @State var isDropTargeted = false
+    @State var activeMatchIndex = 0
+    /// The message whose reaction picker is open.
+    @State var reactionPickerMessageID: MessageID?
+    @State var forwardingMessage: Message?
+    @State var deleteCandidate: Message?
+    /// A message briefly highlighted after a scroll from search.
+    @State var flashedMessageID: MessageID?
 
-    fileprivate let bottomAnchorID = "timeline-bottom-anchor"
+    let bottomAnchorID = "timeline-bottom-anchor"
 
     var body: some View {
         let messages = store.timelineModel.messages(for: conversation.id)
@@ -43,15 +49,23 @@ struct TimelineView: View {
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
                 if store.isPresentingTimelineSearch {
-                    findBar(matches: searchMatches, proxy: proxy)
+                    TimelineFindBar(
+                        query: $store.timelineSearchQuery,
+                        matchCount: searchMatches.count,
+                        activeIndex: activeMatchIndex,
+                        onStep: { delta in
+                            stepSearchMatch(delta: delta, matches: searchMatches, proxy: proxy)
+                        },
+                        onDone: {
+                            store.isPresentingTimelineSearch = false
+                            store.timelineSearchQuery = ""
+                        }
+                    )
                     Divider()
                 }
 
                 ZStack(alignment: .bottomTrailing) {
                     timelineScrollContent(messages: messages, highlight: highlight, proxy: proxy)
-                        .onChange(of: store.isPresentingTimelineSearch) { _, isPresented in
-                            if isPresented { isFindFieldFocused = true }
-                        }
                         .onChange(of: store.timelineSearchQuery) { _, newQuery in
                             let updated = TimelineSearch.matchingMessageIDs(in: messages, query: newQuery)
                             activeMatchIndex = max(0, updated.count - 1)
@@ -63,11 +77,25 @@ struct TimelineView: View {
                         .onChange(of: store.timelineSearchPreviousTrigger) { _, _ in
                             stepSearchMatch(delta: -1, matches: searchMatches, proxy: proxy)
                         }
+                        .onChange(of: store.timelineScrollTargetID) { _, _ in
+                            handleScrollTarget(proxy: proxy)
+                        }
+                        .onChange(of: store.messageCommandRequest) { _, _ in
+                            handleCommandRequest(proxy: proxy)
+                        }
 
                     if !isNearBottom && !messages.isEmpty {
                         jumpToLatestButton(proxy: proxy)
                     }
                 }
+            }
+            .task {
+                // A scroll target or Message-menu command may already be waiting when this timeline appears.
+                handleScrollTarget(proxy: proxy)
+                handleCommandRequest(proxy: proxy)
+            }
+            .onExitCommand {
+                store.focusedMessageID = nil
             }
             .overlay {
                 if isDropTargeted {
@@ -85,17 +113,48 @@ struct TimelineView: View {
                     }
                 }
             }
+            .sheet(item: $forwardingMessage) { message in
+                ForwardMessageSheet(store: store, message: message)
+            }
+            .confirmationDialog(
+                "Delete this message?",
+                isPresented: isDeleteDialogPresented,
+                titleVisibility: .visible,
+                presenting: deleteCandidate
+            ) { message in
+                Button("Delete", role: .destructive) {
+                    Task { await store.deleteMessage(message) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { message in
+                Text(MessagePresentation.deleteConfirmationDetail(for: message))
+            }
         }
+    }
+
+    private var isDeleteDialogPresented: Binding<Bool> {
+        Binding(
+            get: { deleteCandidate != nil },
+            set: { isPresented in
+                if !isPresented {
+                    deleteCandidate = nil
+                }
+            }
+        )
     }
 }
 
-private struct TimelineSearchHighlight {
+struct TimelineSearchHighlight {
     let matches: Set<MessageID>
     let activeID: MessageID?
 }
 
 extension TimelineView {
-    fileprivate func timelineScrollContent(
+    static func messageRowID(_ id: MessageID) -> String {
+        "msg-\(id.rawValue)"
+    }
+
+    func timelineScrollContent(
         messages: [Message],
         highlight: TimelineSearchHighlight,
         proxy: ScrollViewProxy
@@ -103,16 +162,32 @@ extension TimelineView {
         ScrollView {
             timelineLazyStack(messages: messages, highlight: highlight, proxy: proxy)
         }
+        .task(id: flashedMessageID) {
+            guard flashedMessageID != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled {
+                flashedMessageID = nil
+            }
+        }
         .onChange(of: conversation.id) { _, _ in
             anchorMessageID = nil
             isNearBottom = true
             activeMatchIndex = 0
-            scrollToBottom(proxy: proxy, animated: false)
+            store.focusedMessageID = nil
+            reactionPickerMessageID = nil
+            forwardingMessage = nil
+            deleteCandidate = nil
+            if !handleScrollTarget(proxy: proxy) {
+                scrollToBottom(proxy: proxy, animated: false)
+            }
         }
         .onChange(of: messages.count) { oldCount, newCount in
+            if handleScrollTarget(proxy: proxy) {
+                return
+            }
             if let anchor = anchorMessageID {
                 anchorMessageID = nil
-                proxy.scrollTo("msg-\(anchor.rawValue)", anchor: .top)
+                proxy.scrollTo(Self.messageRowID(anchor), anchor: .top)
                 return
             }
             guard newCount > oldCount else { return }
@@ -128,233 +203,71 @@ extension TimelineView {
         }
     }
 
-    fileprivate func timelineLazyStack(
-        messages: [Message],
-        highlight: TimelineSearchHighlight,
-        proxy: ScrollViewProxy
-    ) -> some View {
-        let messagesByID = Dictionary(
-            messages.map { ($0.id.rawValue, $0) },
-            uniquingKeysWith: { _, latest in latest }
-        )
-        let rows = TimelineGrouping.buildRows(
-            from: messages,
-            isGroupConversation: conversation.isGroup
-        )
-        let typer = store.timelineModel.typingParticipant(for: conversation.id)
-
-        return LazyVStack(alignment: .leading, spacing: 0) {
-            paginationHeader(existingMessages: messages)
-
-            if rows.isEmpty && store.timelineModel.isLoading(for: conversation.id) {
-                ProgressView("Loading messages…")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 36)
-            } else if rows.isEmpty {
-                emptyTimelineState
-            } else {
-                ForEach(rows) { row in
-                    rowContent(row, messagesByID: messagesByID, highlight: highlight, proxy: proxy)
-                }
-            }
-
-            if let typer {
-                TypingIndicatorBubble(
-                    senderLabel: conversation.isGroup
-                        ? TimelineGrouping.typerDisplayLabel(for: typer, in: conversation)
-                        : ""
-                )
-                .padding(.top, 8)
-            }
-
-            Color.clear
-                .frame(height: 1)
-                .id(bottomAnchorID)
-                .onAppear { isNearBottom = true }
-                .onDisappear { isNearBottom = false }
+    /// Scrolls to the message from sidebar search once it is loaded. Returns false if it is not loaded yet.
+    @discardableResult
+    func handleScrollTarget(proxy: ScrollViewProxy) -> Bool {
+        guard let targetID = store.timelineScrollTargetID,
+              store.timelineModel.messages(for: conversation.id).contains(where: { $0.id == targetID })
+        else {
+            return false
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-    fileprivate func findBar(matches: [MessageID], proxy: ScrollViewProxy) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("Find in conversation…", text: $store.timelineSearchQuery)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 260)
-                .focused($isFindFieldFocused)
-                .onSubmit {
-                    stepSearchMatch(delta: 1, matches: matches, proxy: proxy)
-                }
-
-            if !store.timelineSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(matches.isEmpty ? "No matches" : "\(min(activeMatchIndex + 1, matches.count)) of \(matches.count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-
-            Button {
-                stepSearchMatch(delta: -1, matches: matches, proxy: proxy)
-            } label: {
-                Image(systemName: "chevron.up")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(matches.isEmpty)
-
-            Button {
-                stepSearchMatch(delta: 1, matches: matches, proxy: proxy)
-            } label: {
-                Image(systemName: "chevron.down")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(matches.isEmpty)
-
-            Spacer()
-
-            Button("Done") {
-                store.isPresentingTimelineSearch = false
-                store.timelineSearchQuery = ""
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .keyboardShortcut(.cancelAction)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.bar)
+        store.timelineScrollTargetID = nil
+        flashedMessageID = targetID
+        proxy.scrollTo(Self.messageRowID(targetID), anchor: .center)
+        return true
     }
 
-    fileprivate func stepSearchMatch(delta: Int, matches: [MessageID], proxy: ScrollViewProxy) {
+    /// Runs a Message-menu command on the focused message, the same way the context menu does.
+    func handleCommandRequest(proxy: ScrollViewProxy) {
+        guard let request = store.messageCommandRequest else { return }
+        store.messageCommandRequest = nil
+        guard let message = store.timelineModel.messages(for: conversation.id)
+            .first(where: { $0.id == request.messageID }),
+            request.command.isAvailable(for: message)
+        else {
+            return
+        }
+        // Builds the row if the lazy stack has not drawn it yet; a minimal scroll if it is off screen.
+        proxy.scrollTo(Self.messageRowID(message.id))
+        perform(request.command, on: message)
+    }
+
+    /// Runs a command on a message. Shared by the context menu, the hover button and the Message menu.
+    func perform(_ command: MessageCommand, on message: Message) {
+        store.focusedMessageID = message.id
+        switch command {
+        case .reply:
+            store.draftsModel.setReply(message.id, for: conversation.id)
+            store.scheduleSnapshotSave()
+        case .react:
+            reactionPickerMessageID = message.id
+        case .forward:
+            forwardingMessage = message
+        case .copy:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(message.body, forType: .string)
+        case .retry:
+            Task { await store.retryMessage(message) }
+        case .delete:
+            deleteCandidate = message
+        }
+    }
+
+    func stepSearchMatch(delta: Int, matches: [MessageID], proxy: ScrollViewProxy) {
         guard !matches.isEmpty else { return }
         activeMatchIndex = (activeMatchIndex + delta + matches.count) % matches.count
         scrollToActiveMatch(in: matches, proxy: proxy)
     }
 
-    fileprivate func scrollToActiveMatch(in matches: [MessageID], proxy: ScrollViewProxy) {
+    func scrollToActiveMatch(in matches: [MessageID], proxy: ScrollViewProxy) {
         guard matches.indices.contains(activeMatchIndex) else { return }
         let targetID = matches[activeMatchIndex]
         withAnimation(.easeInOut(duration: 0.2)) {
-            proxy.scrollTo("msg-\(targetID.rawValue)", anchor: .center)
+            proxy.scrollTo(Self.messageRowID(targetID), anchor: .center)
         }
     }
 
-    @ViewBuilder
-    fileprivate func paginationHeader(
-        existingMessages: [Message]
-    ) -> some View {
-        let isLoading = store.timelineModel.isLoading(for: conversation.id)
-        if store.timelineModel.hasMore(for: conversation.id) {
-            HStack {
-                Spacer()
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Button("Load Earlier Messages") {
-                        anchorMessageID = existingMessages.first?.id
-                        Task {
-                            await store.loadMoreHistory(for: conversation.id)
-                            anchorMessageID = nil
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                Spacer()
-            }
-            .padding(.bottom, 10)
-        }
-    }
-
-    @ViewBuilder
-    fileprivate func rowContent(
-        _ row: TimelineDisplayRow,
-        messagesByID: [String: Message],
-        highlight: TimelineSearchHighlight,
-        proxy: ScrollViewProxy
-    ) -> some View {
-        switch row {
-        case .dayDivider(_, let label):
-            HStack {
-                Spacer()
-                Text(label)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(.quaternary))
-                Spacer()
-            }
-            .padding(.vertical, 10)
-        case .message(let item):
-            let quoted = item.message.replyToMessageID.flatMap { messagesByID[$0] }
-            let isActive = item.message.id == highlight.activeID
-            let isMatch = highlight.matches.contains(item.message.id)
-            MessageBubbleView(
-                store: store,
-                item: item,
-                quotedMessage: quoted,
-                isRCS: conversation.isRCS,
-                onReply: {
-                    store.draftsModel.setReply(item.message.id, for: conversation.id)
-                    store.scheduleSnapshotSave()
-                },
-                onRetry: {
-                    Task { await store.retryMessage(item.message) }
-                },
-                onJumpToQuoted: { targetID in
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        proxy.scrollTo("msg-\(targetID.rawValue)", anchor: .center)
-                    }
-                }
-            )
-            .padding(.horizontal, isMatch ? 4 : 0)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(
-                        isActive
-                            ? Color.yellow.opacity(0.24)
-                            : (isMatch ? Color.yellow.opacity(0.10) : Color.clear)
-                    )
-            )
-            .id(row.id)
-        }
-    }
-
-    fileprivate var emptyTimelineState: some View {
-        ContentUnavailableView {
-            Label("No Messages Yet", systemImage: "bubble.left.and.bubble.right")
-        } description: {
-            Text("Send a message below to start the conversation, or reload if messages are still syncing.")
-        } actions: {
-            Button("Reload Messages") {
-                Task { await store.loadInitialMessagesIfNeeded(for: conversation.id) }
-            }
-            .buttonStyle(.bordered)
-            .disabled(store.timelineModel.isLoading(for: conversation.id))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
-    }
-
-    fileprivate func jumpToLatestButton(proxy: ScrollViewProxy) -> some View {
-        Button {
-            scrollToBottom(proxy: proxy, animated: true)
-        } label: {
-            Label("Jump to Latest", systemImage: "arrow.down.circle.fill")
-                .font(.caption.weight(.semibold))
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
-        .shadow(radius: 4, y: 2)
-        .padding(.trailing, 18)
-        .padding(.bottom, 14)
-    }
-
-    fileprivate func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+    func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
         let action = {
             proxy.scrollTo(bottomAnchorID, anchor: .bottom)
         }

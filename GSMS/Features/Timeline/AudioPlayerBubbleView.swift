@@ -4,6 +4,7 @@ import SwiftUI
 struct AudioPlayerBubbleView: View {
     let url: URL
     let isOutgoing: Bool
+    let fontScale: Double
 
     @State private var player: AVAudioPlayer?
     @State private var isPlaying = false
@@ -21,16 +22,21 @@ struct AudioPlayerBubbleView: View {
                     .foregroundStyle(isOutgoing ? .white : Color.accentColor)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(isPlaying ? "Pause" : "Play")
+            .accessibilityHint("Audio message")
+            .help(isPlaying ? "Pause" : "Play")
 
             VStack(alignment: .leading, spacing: 4) {
                 ProgressView(value: duration > 0 ? min(currentTime / duration, 1) : 0)
                     .tint(isOutgoing ? .white : Color.accentColor)
                     .frame(width: 150)
+                    .accessibilityLabel("Playback position")
+                    .accessibilityValue("\(formatDuration(currentTime)) of \(formatDuration(duration))")
 
                 HStack {
                     Text(formatDuration(isPlaying || currentTime > 0 ? currentTime : duration))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(isOutgoing ? Color.white.opacity(0.85) : .secondary)
+                        .font(.scaled(.caption2, by: fontScale).monospacedDigit())
+                        .foregroundStyle(isOutgoing ? Color.white : .secondary)
                     Spacer()
                 }
             }

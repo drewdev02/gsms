@@ -27,25 +27,8 @@ final class LinkMetadataStore {
     private let maxEntries = 64
 
     nonisolated static func extractFirstHTTPSURL(from text: String, enabled: Bool = true) -> URL? {
-        guard enabled, !text.isEmpty else { return nil }
-        guard let detector = try? NSDataDetector(
-            types: NSTextCheckingResult.CheckingType.link.rawValue
-        ) else {
-            return nil
-        }
-
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        for match in detector.matches(in: text, options: [], range: range) {
-            guard let candidate = match.url,
-                  let scheme = candidate.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https",
-                  let host = candidate.host,
-                  !host.isEmpty else {
-                continue
-            }
-            return candidate
-        }
-        return nil
+        guard enabled else { return nil }
+        return MessageLinks.firstWebURL(in: text)
     }
 
     func state(for url: URL) -> CacheState? {
