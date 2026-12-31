@@ -568,9 +568,11 @@ public actor GMClient {
     /// Start Gaia pairing flow (Google account authentication)
     /// Requires cookies to be set from a logged-in Google account
     /// - Parameter deviceSelectionIndex: Optional override for selecting among multiple primary devices.
+    /// - Parameter botGuardToken: Token to send when Google previously failed with `isAttestationRequired`.
     /// - Returns: Tuple of (emoji to display, pairing session for finishGaiaPairing)
     public func startGaiaPairing(
-        deviceSelectionIndex: Int? = nil
+        deviceSelectionIndex: Int? = nil,
+        botGuardToken: BotGuardToken? = nil
     ) async throws -> (emoji: String, session: PairingSession) {
         // Verify we have cookies
         guard await authData.hasCookies else {
@@ -578,7 +580,7 @@ public actor GMClient {
         }
 
         // Sign in to Gaia and get token
-        let sigResp = try await signInGaiaGetToken()
+        let sigResp = try await signInGaiaGetToken(botGuardToken: botGuardToken)
         let selectionIndex = deviceSelectionIndex ?? gaiaHackyDeviceSwitcher
 
         // Find primary device
@@ -694,7 +696,9 @@ public actor GMClient {
     // MARK: - Gaia Pairing Helpers
 
     /// Sign in to Gaia and get authentication token
-    private func signInGaiaGetToken() async throws -> Authentication_SignInGaiaResponse {
+    private func signInGaiaGetToken(
+        botGuardToken: BotGuardToken? = nil
+    ) async throws -> Authentication_SignInGaiaResponse {
         let sessionID = await authData.sessionID
         var request = Authentication_SignInGaiaRequest()
 
@@ -716,6 +720,9 @@ public actor GMClient {
         var someData = Authentication_SignInGaiaRequest.Inner.DataMessage()
         someData.someData = keyData
         inner.someData = someData
+        if let botGuardToken {
+            inner.botGuardToken = botGuardToken.proto
+        }
 
         request.inner = inner
         request.network = GMConstants.googleNetwork
@@ -724,7 +731,8 @@ public actor GMClient {
             url: GMConstants.signInGaiaURL,
             encoding: .pblite,
             request: request,
-            response: Authentication_SignInGaiaResponse.self
+            response: Authentication_SignInGaiaResponse.self,
+            headerOverrides: botGuardToken?.headerOverrides ?? [:]
         )
 
         // Update token

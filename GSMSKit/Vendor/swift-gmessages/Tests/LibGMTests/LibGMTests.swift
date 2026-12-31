@@ -181,6 +181,21 @@ final class LibGMTests: XCTestCase {
         }
     }
 
+    func testBotGuardTokenEncodesAsSignInGaiaField39() throws {
+        let token = BotGuardToken(snapshot: "snap", salt: "SALT", isRetry: true, userAgent: "WebKit")
+        var inner = Authentication_SignInGaiaRequest.Inner()
+        inner.botGuardToken = token.proto
+
+        let data = try PBLite.marshal(inner)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [Any])
+        XCTAssertEqual(fields.count, 39)
+        let encoded = try XCTUnwrap(fields[38] as? [Any])
+        XCTAssertEqual(encoded as NSArray, ["snap", Data("SALT".utf8).base64EncodedString(), 1, 1] as NSArray)
+
+        XCTAssertEqual(token.headerOverrides["user-agent"], "WebKit")
+        XCTAssertEqual(token.headerOverrides["sec-ch-ua"], .some(nil))
+    }
+
     func testGaiaPairingRequestContainerPopulatesPrivateAPIConfirmationOnClientFinished() throws {
         var session = PairingSession(destRegID: UUID().uuidString.lowercased())
         let (initData, finishData) = try session.preparePayloads()

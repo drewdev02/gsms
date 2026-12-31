@@ -109,7 +109,11 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
         try await listConversations(count: count, folder: .inbox)
     }
 
-    public func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
+    public func startGaiaPairing(
+        cookies: [SessionCookie],
+        deviceIndex: Int?,
+        attestation: AttestationToken?
+    ) async throws -> String {
         let filtered = CookieFilter.extractGoogleAuthCookies(from: cookies)
         guard CookieFilter.hasMinimumGaiaCookies(filtered) else {
             throw PairingFailure.missingCookies
@@ -121,8 +125,14 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
         currentDeviceIndex = index
 
         do {
-            libGMLog.notice("Starting Gaia pairing (deviceIndex=\(index, privacy: .public))")
-            let (emoji, session) = try await client.startGaiaPairing(deviceSelectionIndex: index)
+            let attested = attestation != nil
+            libGMLog.notice(
+                "Starting Gaia pairing (deviceIndex=\(index, privacy: .public), attested=\(attested, privacy: .public))"
+            )
+            let (emoji, session) = try await client.startGaiaPairing(
+                deviceSelectionIndex: index,
+                botGuardToken: attestation.map(Self.botGuardToken)
+            )
             activePairingSession = session
             libGMLog.notice("Gaia pairing serverInit succeeded; verification emoji ready")
             return emoji
@@ -135,8 +145,11 @@ public actor LibGMBackend: MessagesBackend, SessionRefreshingBackend {
         } catch {
             await client.disconnect()
             let safeMessage = Redaction.scrub(error.localizedDescription)
-            libGMLog.error("startGaiaPairing error: \(safeMessage, privacy: .public)")
-            throw PairingFailure.transport(safeMessage)
+            let code = (error as? GMHTTPError)?.tachyonErrorCode.map(String.init) ?? "none"
+            libGMLog.error(
+                "startGaiaPairing error: \(safeMessage, privacy: .public) (tachyonCode=\(code, privacy: .public))"
+            )
+            throw Self.mapPairingStartError(error)
         }
     }
 
@@ -294,6 +307,23 @@ extension LibGMBackend {
             let safe = Redaction.scrub(error.localizedDescription)
             libGMLog.error("Keychain save failed: \(safe, privacy: .public)")
         }
+    }
+
+    static func botGuardToken(from attestation: AttestationToken) -> BotGuardToken {
+        // Tokens are only minted after Google rejected a first attempt.
+        BotGuardToken(
+            snapshot: attestation.snapshot,
+            salt: attestation.salt,
+            isRetry: true,
+            userAgent: attestation.userAgent
+        )
+    }
+
+    static func mapPairingStartError(_ error: Error) -> PairingFailure {
+        if let httpError = error as? GMHTTPError, httpError.isAttestationRequired {
+            return .attestationRequired
+        }
+        return .transport(Redaction.scrub(error.localizedDescription))
     }
 
     static func mapPairingError(_ error: PairingError) -> PairingFailure {

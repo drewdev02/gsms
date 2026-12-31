@@ -349,32 +349,38 @@ public nonisolated struct Authentication_ConfigVersion: Sendable {
   public init() {}
 }
 
-public nonisolated struct Authentication_SignInGaiaRequest: Sendable {
+public nonisolated struct Authentication_SignInGaiaRequest: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   public var authMessage: Authentication_AuthMessage {
-    get {_authMessage ?? Authentication_AuthMessage()}
-    set {_authMessage = newValue}
+    get {_storage._authMessage ?? Authentication_AuthMessage()}
+    set {_uniqueStorage()._authMessage = newValue}
   }
   /// Returns true if `authMessage` has been explicitly set.
-  public var hasAuthMessage: Bool {self._authMessage != nil}
+  public var hasAuthMessage: Bool {_storage._authMessage != nil}
   /// Clears the value of `authMessage`. Subsequent reads from it will return its default value.
-  public mutating func clearAuthMessage() {self._authMessage = nil}
+  public mutating func clearAuthMessage() {_uniqueStorage()._authMessage = nil}
 
   public var inner: Authentication_SignInGaiaRequest.Inner {
-    get {_inner ?? Authentication_SignInGaiaRequest.Inner()}
-    set {_inner = newValue}
+    get {_storage._inner ?? Authentication_SignInGaiaRequest.Inner()}
+    set {_uniqueStorage()._inner = newValue}
   }
   /// Returns true if `inner` has been explicitly set.
-  public var hasInner: Bool {self._inner != nil}
+  public var hasInner: Bool {_storage._inner != nil}
   /// Clears the value of `inner`. Subsequent reads from it will return its default value.
-  public mutating func clearInner() {self._inner = nil}
+  public mutating func clearInner() {_uniqueStorage()._inner = nil}
 
-  public var unknownInt3: Int32 = 0
+  public var unknownInt3: Int32 {
+    get {_storage._unknownInt3}
+    set {_uniqueStorage()._unknownInt3 = newValue}
+  }
 
-  public var network: String = String()
+  public var network: String {
+    get {_storage._network}
+    set {_uniqueStorage()._network = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -400,6 +406,15 @@ public nonisolated struct Authentication_SignInGaiaRequest: Sendable {
     public var hasSomeData: Bool {self._someData != nil}
     /// Clears the value of `someData`. Subsequent reads from it will return its default value.
     public mutating func clearSomeData() {self._someData = nil}
+
+    public var botGuardToken: Authentication_BotGuardToken {
+      get {_botGuardToken ?? Authentication_BotGuardToken()}
+      set {_botGuardToken = newValue}
+    }
+    /// Returns true if `botGuardToken` has been explicitly set.
+    public var hasBotGuardToken: Bool {self._botGuardToken != nil}
+    /// Clears the value of `botGuardToken`. Subsequent reads from it will return its default value.
+    public mutating func clearBotGuardToken() {self._botGuardToken = nil}
 
     public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -436,12 +451,31 @@ public nonisolated struct Authentication_SignInGaiaRequest: Sendable {
 
     fileprivate var _deviceID: Authentication_SignInGaiaRequest.Inner.DeviceID? = nil
     fileprivate var _someData: Authentication_SignInGaiaRequest.Inner.DataMessage? = nil
+    fileprivate var _botGuardToken: Authentication_BotGuardToken? = nil
   }
 
   public init() {}
 
-  fileprivate var _authMessage: Authentication_AuthMessage? = nil
-  fileprivate var _inner: Authentication_SignInGaiaRequest.Inner? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+public nonisolated struct Authentication_BotGuardToken: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var snapshot: String = String()
+
+  public var salt: Data = Data()
+
+  /// 1
+  public var unknownInt3: Int32 = 0
+
+  public var isRetry: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 public nonisolated struct Authentication_SignInGaiaResponse: Sendable {
@@ -1513,46 +1547,88 @@ nonisolated extension Authentication_SignInGaiaRequest: SwiftProtobuf.Message, S
   public static let protoMessageName: String = _protobuf_package + ".SignInGaiaRequest"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}authMessage\0\u{1}inner\0\u{1}unknownInt3\0\u{1}network\0")
 
+  fileprivate class _StorageClass {
+    var _authMessage: Authentication_AuthMessage? = nil
+    var _inner: Authentication_SignInGaiaRequest.Inner? = nil
+    var _unknownInt3: Int32 = 0
+    var _network: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _authMessage = source._authMessage
+      _inner = source._inner
+      _unknownInt3 = source._unknownInt3
+      _network = source._network
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularMessageField(value: &self._authMessage) }()
-      case 2: try { try decoder.decodeSingularMessageField(value: &self._inner) }()
-      case 3: try { try decoder.decodeSingularInt32Field(value: &self.unknownInt3) }()
-      case 4: try { try decoder.decodeSingularStringField(value: &self.network) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularMessageField(value: &_storage._authMessage) }()
+        case 2: try { try decoder.decodeSingularMessageField(value: &_storage._inner) }()
+        case 3: try { try decoder.decodeSingularInt32Field(value: &_storage._unknownInt3) }()
+        case 4: try { try decoder.decodeSingularStringField(value: &_storage._network) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._authMessage {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
-    } }()
-    try { if let v = self._inner {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
-    } }()
-    if self.unknownInt3 != 0 {
-      try visitor.visitSingularInt32Field(value: self.unknownInt3, fieldNumber: 3)
-    }
-    if !self.network.isEmpty {
-      try visitor.visitSingularStringField(value: self.network, fieldNumber: 4)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._authMessage {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+      } }()
+      try { if let v = _storage._inner {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+      } }()
+      if _storage._unknownInt3 != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._unknownInt3, fieldNumber: 3)
+      }
+      if !_storage._network.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._network, fieldNumber: 4)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Authentication_SignInGaiaRequest, rhs: Authentication_SignInGaiaRequest) -> Bool {
-    if lhs._authMessage != rhs._authMessage {return false}
-    if lhs._inner != rhs._inner {return false}
-    if lhs.unknownInt3 != rhs.unknownInt3 {return false}
-    if lhs.network != rhs.network {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._authMessage != rhs_storage._authMessage {return false}
+        if _storage._inner != rhs_storage._inner {return false}
+        if _storage._unknownInt3 != rhs_storage._unknownInt3 {return false}
+        if _storage._network != rhs_storage._network {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1560,7 +1636,7 @@ nonisolated extension Authentication_SignInGaiaRequest: SwiftProtobuf.Message, S
 
 nonisolated extension Authentication_SignInGaiaRequest.Inner: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = Authentication_SignInGaiaRequest.protoMessageName + ".Inner"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}deviceID\0\u{2}#someData\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}deviceID\0\u{2}#someData\0\u{2}\u{3}botGuardToken\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1570,6 +1646,7 @@ nonisolated extension Authentication_SignInGaiaRequest.Inner: SwiftProtobuf.Mess
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._deviceID) }()
       case 36: try { try decoder.decodeSingularMessageField(value: &self._someData) }()
+      case 39: try { try decoder.decodeSingularMessageField(value: &self._botGuardToken) }()
       default: break
       }
     }
@@ -1586,12 +1663,16 @@ nonisolated extension Authentication_SignInGaiaRequest.Inner: SwiftProtobuf.Mess
     try { if let v = self._someData {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 36)
     } }()
+    try { if let v = self._botGuardToken {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 39)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Authentication_SignInGaiaRequest.Inner, rhs: Authentication_SignInGaiaRequest.Inner) -> Bool {
     if lhs._deviceID != rhs._deviceID {return false}
     if lhs._someData != rhs._someData {return false}
+    if lhs._botGuardToken != rhs._botGuardToken {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1657,6 +1738,51 @@ nonisolated extension Authentication_SignInGaiaRequest.Inner.DataMessage: SwiftP
 
   public static func ==(lhs: Authentication_SignInGaiaRequest.Inner.DataMessage, rhs: Authentication_SignInGaiaRequest.Inner.DataMessage) -> Bool {
     if lhs.someData != rhs.someData {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Authentication_BotGuardToken: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".BotGuardToken"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}snapshot\0\u{1}salt\0\u{1}unknownInt3\0\u{1}isRetry\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.snapshot) }()
+      case 2: try { try decoder.decodeSingularBytesField(value: &self.salt) }()
+      case 3: try { try decoder.decodeSingularInt32Field(value: &self.unknownInt3) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.isRetry) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.snapshot.isEmpty {
+      try visitor.visitSingularStringField(value: self.snapshot, fieldNumber: 1)
+    }
+    if !self.salt.isEmpty {
+      try visitor.visitSingularBytesField(value: self.salt, fieldNumber: 2)
+    }
+    if self.unknownInt3 != 0 {
+      try visitor.visitSingularInt32Field(value: self.unknownInt3, fieldNumber: 3)
+    }
+    if self.isRetry != 0 {
+      try visitor.visitSingularInt32Field(value: self.isRetry, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Authentication_BotGuardToken, rhs: Authentication_BotGuardToken) -> Bool {
+    if lhs.snapshot != rhs.snapshot {return false}
+    if lhs.salt != rhs.salt {return false}
+    if lhs.unknownInt3 != rhs.unknownInt3 {return false}
+    if lhs.isRetry != rhs.isRetry {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

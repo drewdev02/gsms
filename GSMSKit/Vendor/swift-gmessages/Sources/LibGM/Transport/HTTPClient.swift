@@ -81,7 +81,8 @@ public actor GMHTTPClient {
         encoding: Encoding,
         request: Request,
         response: Response.Type,
-        accept: String = "*/*"
+        accept: String = "*/*",
+        headerOverrides: [String: String?] = [:]
     ) async throws -> Response {
         let body = try encode(request, encoding: encoding)
         let (data, http) = try await send(
@@ -90,7 +91,8 @@ public actor GMHTTPClient {
             contentType: encoding.contentType,
             accept: accept,
             body: body,
-            timeout: 60
+            timeout: 60,
+            headerOverrides: headerOverrides
         )
         return try decodeResponse(data, contentType: http.value(forHTTPHeaderField: "Content-Type"), as: response)
     }
@@ -190,7 +192,8 @@ public actor GMHTTPClient {
         contentType: String,
         accept: String,
         body: Data,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        headerOverrides: [String: String?] = [:]
     ) async throws -> (Data, HTTPURLResponse) {
         var req = await makeRequest(
             url: URL(string: url)!,
@@ -200,6 +203,10 @@ public actor GMHTTPClient {
             body: body
         )
         req.timeoutInterval = timeout
+        // A nil value removes the default header.
+        for (name, value) in headerOverrides {
+            req.setValue(value, forHTTPHeaderField: name)
+        }
 
         for attempt in 1...3 {
             do {
@@ -359,5 +366,34 @@ public enum GMHTTPError: Error, LocalizedError {
         case .requestError(let statusCode, _, let response):
             return response.message.isEmpty ? "HTTP error: \(statusCode)" : response.message
         }
+    }
+
+    private static let tachyonErrorClass =
+        "type.googleapis.com/google.internal.communications.instantmessaging.v1.TachyonError"
+
+    /// Google's `TachyonError` code, which tells apart errors that share a status and message.
+    ///
+    /// Read from the raw PBLite body (`[type, message, [[class, [code]]]]`) because the generated
+    /// `ErrorClass` message does not model the detail field.
+    public var tachyonErrorCode: Int? {
+        guard case .requestError(_, let body?, _) = self,
+              let root = try? JSONSerialization.jsonObject(with: body) as? [Any],
+              root.count > 2,
+              let details = root[2] as? [Any] else { return nil }
+        for case let detail as [Any] in details where detail.count > 1 {
+            guard detail[0] as? String == Self.tachyonErrorClass,
+                  let payload = detail[1] as? [Any],
+                  let rawCode = payload.first else { continue }
+            // PBLite may encode int64 values as either numbers or strings.
+            if let code = rawCode as? Int { return code }
+            if let text = rawCode as? String, let code = Int(text) { return code }
+        }
+        return nil
+    }
+
+    /// Google wants a BotGuard token before it will pair this account (`BOTGUARD_RETRYABLE`).
+    public var isAttestationRequired: Bool {
+        guard case .requestError(403, _, _) = self else { return false }
+        return tachyonErrorCode == 49
     }
 }

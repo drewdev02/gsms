@@ -19,6 +19,42 @@ struct LibGMBackendTests {
         #expect(detail.contains("type 1"))
     }
 
+    private static let tachyonClass =
+        "type.googleapis.com/google.internal.communications.instantmessaging.v1.TachyonError"
+
+    private static func permissionError(details: String) -> GMHTTPError {
+        let message = "The caller does not have permission"
+        var response = Authentication_ErrorResponse()
+        response.type = 7
+        response.message = message
+        return .requestError(
+            statusCode: 403,
+            body: Data("[7,\"\(message)\",\(details)]".utf8),
+            response: response
+        )
+    }
+
+    @Test(arguments: ["49", "\"49\""])
+    func mapsBotGuardErrorToAttestationRequired(code: String) {
+        let error = Self.permissionError(details: "[[\"\(Self.tachyonClass)\",[\(code)]]]")
+        #expect(error.tachyonErrorCode == 49)
+        #expect(LibGMBackend.mapPairingStartError(error) == .attestationRequired)
+    }
+
+    @Test(arguments: [
+        "null",
+        "[]",
+        "[[\"\(tachyonClass)\"]]",
+        "[[\"\(tachyonClass)\",[1]]]",
+        "[[\"type.googleapis.com/other\",[49]]]",
+    ])
+    func keepsOtherPermissionErrorsAsTransport(details: String) {
+        let error = Self.permissionError(details: details)
+        #expect(
+            LibGMBackend.mapPairingStartError(error) == .transport("The caller does not have permission")
+        )
+    }
+
     @Test func preservesExplicitCancellationAsCancelledFailure() {
         #expect(LibGMBackend.mapPairingError(.pairingCancelled) == .cancelled)
         #expect(LibGMBackend.mapPairingError(.incorrectEmoji) == .incorrectEmoji)

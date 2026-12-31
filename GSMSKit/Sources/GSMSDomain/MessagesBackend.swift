@@ -1,7 +1,12 @@
 import Foundation
 
 public protocol PairingBackend: Sendable {
-    func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String
+    /// Throws `PairingFailure.attestationRequired` when Google wants an `attestation` for this account.
+    func startGaiaPairing(
+        cookies: [SessionCookie],
+        deviceIndex: Int?,
+        attestation: AttestationToken?
+    ) async throws -> String
     func finishGaiaPairing() async throws -> String
     func cancelGaiaPairing() async throws
     func startQRPairing() async throws -> String

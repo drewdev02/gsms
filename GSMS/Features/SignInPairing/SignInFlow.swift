@@ -194,13 +194,42 @@ final class SignInFlow {
         phase = .idle
     }
 
+    /// Starts pairing, retrying once with a BotGuard token if Google asks for one.
+    private func requestPairingEmoji(cookies: [SessionCookie]) async throws -> String {
+        do {
+            return try await backend.startGaiaPairing(
+                cookies: cookies, deviceIndex: deviceIndex, attestation: nil
+            )
+        } catch PairingFailure.attestationRequired {
+            guard let minter = browser as? any AttestationMinting else {
+                throw PairingFailure.attestationRequired
+            }
+            signInFlowLog.notice("Google requires attestation; minting BotGuard token")
+            let attestation: AttestationToken
+            do {
+                attestation = try await minter.mintAttestation()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let safeError = Redaction.scrub(error.localizedDescription)
+                signInFlowLog.error("BotGuard token failed: \(safeError, privacy: .public)")
+                throw PairingFailure.attestationRequired
+            }
+            try Task.checkCancellation()
+            signInFlowLog.notice("BotGuard token ready; retrying Gaia pairing")
+            return try await backend.startGaiaPairing(
+                cookies: cookies, deviceIndex: deviceIndex, attestation: attestation
+            )
+        }
+    }
+
     private func startGaia(with cookies: [SessionCookie]) async {
         capturedCookies = cookies
         phase = .startingPairing
         browser.close()
         signInFlowLog.notice("Captured \(cookies.count, privacy: .public) auth cookie(s); starting Gaia pairing")
         do {
-            let emoji = try await backend.startGaiaPairing(cookies: cookies, deviceIndex: deviceIndex)
+            let emoji = try await requestPairingEmoji(cookies: cookies)
             guard !Task.isCancelled else { return }
             let index = deviceIndex
             signInFlowLog.notice(

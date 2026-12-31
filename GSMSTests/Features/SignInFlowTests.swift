@@ -5,7 +5,18 @@ import Testing
 @testable import GSMS
 
 @MainActor
-private final class MockSignInBrowser: SignInBrowser {
+private final class MockSignInBrowser: SignInBrowser, AttestationMinting {
+    static let token = AttestationToken(snapshot: "snap", salt: "SALT", userAgent: "WebKit")
+
+    var mintCallCount = 0
+    var mintError: Error?
+
+    func mintAttestation() async throws -> AttestationToken {
+        mintCallCount += 1
+        if let mintError { throw mintError }
+        return Self.token
+    }
+
     var presented = false
     var forgot = false
     var cookiesToReturn: [SessionCookie] = []
@@ -47,6 +58,9 @@ private actor MockPairingBackend: MessagesBackend {
     var unpaired = false
     var holdFinishUntilCancelled = false
     var finishError: Error?
+    var attestations: [AttestationToken?] = []
+    var requiresAttestation = false
+    var rejectsAttestation = false
 
     init() {
         var cont: AsyncStream<ChatEvent>.Continuation!
@@ -96,11 +110,24 @@ private actor MockPairingBackend: MessagesBackend {
         )
     }
 
-    func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
+    func startGaiaPairing(
+        cookies: [SessionCookie],
+        deviceIndex: Int?,
+        attestation: AttestationToken?
+    ) async throws -> String {
         startGaiaCallCount += 1
         lastDeviceIndex = deviceIndex
         capturedCookies = cookies
+        attestations.append(attestation)
+        if rejectsAttestation || (requiresAttestation && attestation == nil) {
+            throw PairingFailure.attestationRequired
+        }
         return emojiToReturn
+    }
+
+    func setAttestation(required: Bool, rejected: Bool = false) {
+        requiresAttestation = required
+        rejectsAttestation = rejected
     }
 
     func finishGaiaPairing() async throws -> String {
@@ -272,6 +299,45 @@ struct SignInFlowTests {
         #expect(browser.forgot)
         #expect(await backend.unpaired)
         #expect(flow.phase == .idle)
+    }
+
+    @Test @MainActor func retriesOnceWithAttestationWhenGoogleRequiresIt() async {
+        let browser = MockSignInBrowser()
+        browser.cookiesToReturn = Self.sampleCookies
+        let backend = MockPairingBackend()
+        await backend.setAttestation(required: true)
+        let flow = SignInFlow(browser: browser, backend: backend, pollInterval: .milliseconds(5)) { _ in }
+
+        await flow.confirmSignInNowAndWait()
+        #expect(flow.phase == .connected(phoneID: "phone/1"))
+        #expect(browser.mintCallCount == 1)
+        #expect(await backend.attestations == [nil, MockSignInBrowser.token])
+    }
+
+    @Test @MainActor func doesNotMintAttestationWhenNotRequired() async {
+        let browser = MockSignInBrowser()
+        browser.cookiesToReturn = Self.sampleCookies
+        let backend = MockPairingBackend()
+        let flow = SignInFlow(browser: browser, backend: backend, pollInterval: .milliseconds(5)) { _ in }
+
+        await flow.confirmSignInNowAndWait()
+        #expect(browser.mintCallCount == 0)
+        #expect(await backend.attestations == [nil])
+    }
+
+    @Test(arguments: [true, false])
+    @MainActor func attestationFailureStopsAndSuggestsAlternatives(mintFails: Bool) async {
+        let browser = MockSignInBrowser()
+        browser.cookiesToReturn = Self.sampleCookies
+        browser.mintError = mintFails ? SignInBrowserError.notAuthenticated : nil
+        let backend = MockPairingBackend()
+        await backend.setAttestation(required: true, rejected: true)
+        let flow = SignInFlow(browser: browser, backend: backend, pollInterval: .milliseconds(5)) { _ in }
+
+        await flow.confirmSignInNowAndWait()
+        #expect(flow.phase == .idle)
+        #expect(flow.errorMessage == PairingFailure.attestationRequired.errorDescription)
+        #expect(await backend.startGaiaCallCount == (mintFails ? 1 : 2))
     }
 
     @Test @MainActor func finishFailurePreservesDetailedTransportErrorMessage() async {

@@ -299,7 +299,11 @@ extension FakeBackend {
         return created
     }
 
-    func startGaiaPairing(cookies: [SessionCookie], deviceIndex: Int?) async throws -> String {
+    func startGaiaPairing(
+        cookies: [SessionCookie],
+        deviceIndex: Int?,
+        attestation: AttestationToken?
+    ) async throws -> String {
         guard !cookies.isEmpty else { throw PairingFailure.missingCookies }
         let idx = deviceIndex ?? 0
         lastDeviceIndex = idx

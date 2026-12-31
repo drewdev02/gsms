@@ -145,8 +145,10 @@ public final class WebViewSignIn: NSObject, SignInBrowser, SessionRenewing, WKNa
         throw SignInBrowserError.notAuthenticated
     }
 
+    var websiteDataStore: WKWebsiteDataStore? { data as? WKWebsiteDataStore }
+
     private func startHiddenWebViewIfSupported() {
-        guard let store = data as? WKWebsiteDataStore else { return }
+        guard let store = websiteDataStore else { return }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
         let web = WKWebView(frame: .zero, configuration: config)
