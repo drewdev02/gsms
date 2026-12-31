@@ -10,6 +10,7 @@ struct GSMSApp: App {
     @State private var appLock: AppLockController
     private let isTestHost: Bool
     private let updates: Updates
+    private let archiveUndoManager = UndoManager()
 
     init() {
         let runningInTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -145,7 +146,13 @@ struct GSMSApp: App {
             }
         }
         .commands {
-            appCommands
+            AppCommands(
+                store: store,
+                appLock: appLock,
+                appDelegate: appDelegate,
+                updates: updates,
+                archiveUndoManager: archiveUndoManager
+            )
         }
         .defaultSize(width: 1040, height: 680)
 
@@ -153,143 +160,6 @@ struct GSMSApp: App {
             SettingsView(store: store, appLock: appLock)
                 .preferredColorScheme(store.preferences.appearanceMode.colorScheme)
         }
-    }
-
-    @CommandsBuilder
-    private var appCommands: some Commands {
-        CommandGroup(after: .appInfo) {
-            CheckForUpdatesItem(updates: updates)
-        }
-
-        CommandGroup(replacing: .newItem) {
-            Button("New Conversation") {
-                appDelegate.showMainWindow()
-                store.isPresentingNewConversation = true
-            }
-            .keyboardShortcut("n", modifiers: .command)
-            .disabled(!canAccessWorkspace)
-        }
-
-        CommandMenu("Conversations") {
-            conversationMenuItems
-        }
-
-        CommandMenu("View") {
-            Button("Increase Text Size") {
-                store.preferences.fontScale = AppPreferences.clampFontScale(store.preferences.fontScale + 0.05)
-            }
-            .keyboardShortcut("=", modifiers: .command)
-
-            Button("Decrease Text Size") {
-                store.preferences.fontScale = AppPreferences.clampFontScale(store.preferences.fontScale - 0.05)
-            }
-            .keyboardShortcut("-", modifiers: .command)
-
-            Button("Actual Size") {
-                store.preferences.fontScale = 1.0
-            }
-            .keyboardShortcut("0", modifiers: .command)
-        }
-
-        CommandMenu("Navigate") {
-            navigateMenuItems
-        }
-
-        CommandMenu("Privacy") {
-            Button("Lock GSMS") {
-                appLock.lockNow()
-            }
-            .keyboardShortcut("l", modifiers: .command)
-            .disabled(!appLock.isConfigured || appLock.isLocked)
-        }
-    }
-
-    @ViewBuilder
-    private var conversationMenuItems: some View {
-        Button("Reload Conversations") {
-            Task { await store.refreshConversations() }
-        }
-        .keyboardShortcut("r", modifiers: .command)
-        .disabled(!canAccessWorkspace || store.isSyncing)
-
-        Button("Mark Selected as Read") {
-            guard let id = store.selectedConversationID else { return }
-            Task { await store.markConversationReadIfNeeded(id) }
-        }
-        .keyboardShortcut("r", modifiers: [.command, .shift])
-        .disabled(!canAccessWorkspace || store.selectedConversationID == nil)
-
-        Button("Mark All as Read") {
-            Task { await store.markAllConversationsRead() }
-        }
-        .disabled(!canAccessWorkspace || store.conversationsModel.totalUnreadCount == 0)
-
-        Divider()
-
-        Button(archiveMenuTitle) {
-            guard let id = store.selectedConversationID else { return }
-            Task { await store.toggleArchive(for: id) }
-        }
-        .keyboardShortcut("e", modifiers: .command)
-        .disabled(!canAccessWorkspace || store.selectedConversationID == nil)
-
-        Divider()
-
-        ForEach(1...9, id: \.self) { slot in
-            Button("Select Conversation \(slot)") {
-                let filtered = store.conversationsModel.filtered
-                guard filtered.indices.contains(slot - 1) else { return }
-                let targetID = filtered[slot - 1].id
-                Task { await store.selectConversation(targetID) }
-            }
-            .keyboardShortcut(KeyEquivalent(Character("\(slot)")), modifiers: .command)
-            .disabled(!canAccessWorkspace || store.conversationsModel.filtered.count < slot)
-        }
-    }
-
-    @ViewBuilder
-    private var navigateMenuItems: some View {
-        Button("Quick Switcher") {
-            appDelegate.showMainWindow()
-            store.isPresentingQuickSwitcher.toggle()
-        }
-        .keyboardShortcut("k", modifiers: .command)
-        .disabled(!canAccessWorkspace)
-
-        Divider()
-
-        Button("Find in Conversation") {
-            store.isPresentingTimelineSearch = true
-        }
-        .keyboardShortcut("f", modifiers: .command)
-        .disabled(!canAccessWorkspace || store.selectedConversationID == nil)
-
-        Button("Find Next Match") {
-            store.timelineSearchNextTrigger += 1
-        }
-        .keyboardShortcut("g", modifiers: .command)
-        .disabled(!canAccessWorkspace || !store.isPresentingTimelineSearch)
-
-        Button("Find Previous Match") {
-            store.timelineSearchPreviousTrigger += 1
-        }
-        .keyboardShortcut("g", modifiers: [.command, .shift])
-        .disabled(!canAccessWorkspace || !store.isPresentingTimelineSearch)
-    }
-
-    private var canAccessWorkspace: Bool {
-        isPaired && !appLock.isLocked
-    }
-
-    private var isPaired: Bool {
-        if case .paired = store.pairingPhase {
-            return true
-        }
-        return false
-    }
-
-    private var archiveMenuTitle: String {
-        store.selectedConversation?.isArchived == true ? "Unarchive Conversation" : "Archive Conversation"
     }
 
     private func updateDockBadge(count: Int) {

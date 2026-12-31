@@ -70,11 +70,13 @@ The local app lock protects GSMS screens and notification actions while locked. 
 | --- | --- |
 | `⌘N` | New conversation |
 | `⌘K` | Quick Switcher |
+| `⌥⌘F` | Search conversations |
 | `⌘1` – `⌘9` | Jump to conversation 1–9 |
 | `⌘F` | Find in conversation (`⌘G` / `⇧⌘G` for next / previous match) |
 | `⌘R` | Reload conversations |
 | `⇧⌘R` | Mark selected conversation as read |
-| `⌘E` | Archive / Unarchive conversation |
+| `⌃⌘A` | Archive / Unarchive conversation |
+| `⌥⌘R` / `⌥⌘E` / `⇧⌘F` | Reply / React / Forward to the focused message |
 | `⌘L` | Lock GSMS (when a local password is set) |
 | `⌘+` / `⌘-` / `⌘0` | Increase / Decrease / Reset text size |
 | `⌘⇧M` | Toggle main window globally (when enabled in Settings) |
