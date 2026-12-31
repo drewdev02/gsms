@@ -40,6 +40,7 @@ struct AvatarView: View {
     let hexColor: String?
     let isGroup: Bool
     var size: CGFloat = 36
+    var imageData: Data?
 
     var body: some View {
         let background = AvatarInitials.color(fromHex: hexColor)

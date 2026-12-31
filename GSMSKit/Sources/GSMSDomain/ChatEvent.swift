@@ -30,6 +30,8 @@ public struct Contact: Identifiable, Hashable, Sendable, Codable {
     public let phoneNumber: String
     public let formattedNumber: String?
     public let avatarHexColor: String?
+    /// Thumbnail from the Mac's address book.
+    public let imageData: Data?
 
     public init(
         id: String,
@@ -37,7 +39,8 @@ public struct Contact: Identifiable, Hashable, Sendable, Codable {
         name: String,
         phoneNumber: String,
         formattedNumber: String? = nil,
-        avatarHexColor: String? = nil
+        avatarHexColor: String? = nil,
+        imageData: Data? = nil
     ) {
         self.id = id
         self.participantID = participantID
@@ -45,6 +48,7 @@ public struct Contact: Identifiable, Hashable, Sendable, Codable {
         self.phoneNumber = phoneNumber
         self.formattedNumber = formattedNumber
         self.avatarHexColor = avatarHexColor
+        self.imageData = imageData
     }
 }
 

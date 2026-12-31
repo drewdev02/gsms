@@ -32,6 +32,17 @@ final class ChatStore {
     var timelineSearchQuery = ""
     var timelineSearchNextTrigger = 0
     var timelineSearchPreviousTrigger = 0
+    /// Incremented to move keyboard focus to the sidebar search field.
+    var sidebarSearchFocusTrigger = 0
+    /// Set to scroll the open timeline to a message; the timeline clears it once handled.
+    var timelineScrollTargetID: MessageID?
+    /// The message that the Message menu acts on.
+    var focusedMessageID: MessageID?
+    /// A command from the Message menu; the timeline clears it once handled.
+    var messageCommandRequest: MessageCommandRequest?
+    /// Set to ask for confirmation before deleting a conversation; the sidebar presents the dialog.
+    var conversationPendingDeletionID: ConversationID?
+    var isReauthenticating = false
 
     var connectionHealth: ConnectionHealth { connectionModel.health }
     var conversations: [Conversation] { conversationsModel.all }

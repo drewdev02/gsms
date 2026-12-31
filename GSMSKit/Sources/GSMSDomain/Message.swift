@@ -8,6 +8,12 @@ public enum MessageStatus: String, Hashable, Sendable, Codable {
     case failed
 }
 
+public enum MessageTransport: String, Hashable, Sendable, Codable {
+    case sms
+    case mms
+    case rcs
+}
+
 public struct Message: Identifiable, Hashable, Sendable, Codable {
     public let id: MessageID
     public let temporaryID: String?
@@ -23,6 +29,8 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
     public let failureReason: String?
     public let attachments: [Attachment]
     public let reactions: [MessageReaction]
+    /// How the message was sent, or nil when the phone has not reported it.
+    public let transport: MessageTransport?
 
     public init(
         id: MessageID,
@@ -38,7 +46,8 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
         isTombstone: Bool = false,
         failureReason: String? = nil,
         attachments: [Attachment] = [],
-        reactions: [MessageReaction] = []
+        reactions: [MessageReaction] = [],
+        transport: MessageTransport? = nil
     ) {
         self.id = id
         self.temporaryID = temporaryID
@@ -54,6 +63,7 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
         self.failureReason = failureReason
         self.attachments = attachments
         self.reactions = reactions
+        self.transport = transport
     }
 }
 
