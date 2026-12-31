@@ -9,9 +9,6 @@ struct AppCommands: Commands {
     let appLock: AppLockController
     let appDelegate: AppDelegate
     let updates: Updates
-    /// Not the window's undo manager: Edit ▸ Undo shares that one with the composer, and the composer
-    /// clears it on every conversation switch, which archiving itself causes.
-    let archiveUndoManager: UndoManager
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
@@ -108,7 +105,7 @@ struct AppCommands: Commands {
         let isPinned = conversation.map { store.conversationsModel.isPinned($0.id) } ?? false
         let isUnread = conversation.map { store.conversationsModel.isEffectiveUnread($0) } ?? false
 
-        Button(isPinned ? "Unpin (Local)" : "Pin (Local)") {
+        Button(isPinned ? "Unpin" : "Pin") {
             guard let id = store.selectedConversationID else { return }
             store.togglePin(for: id)
         }
@@ -122,7 +119,7 @@ struct AppCommands: Commands {
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .disabled(!canActOnSelection)
         } else {
-            Button("Mark as Unread (Local)") {
+            Button("Mark as Unread") {
                 guard let id = store.selectedConversationID else { return }
                 Task { await store.toggleLocalUnread(for: id) }
             }
@@ -137,7 +134,8 @@ struct AppCommands: Commands {
 
         Button(conversation?.isArchived == true ? "Unarchive Conversation" : "Archive Conversation") {
             guard let conversation = store.selectedConversation else { return }
-            let undoManager = archiveUndoManager
+            // Edit ▸ Undo uses the window's manager. The composer has its own, so typing never clears this one.
+            let undoManager = NSApp.mainWindow?.undoManager
             Task {
                 await store.setArchived(!conversation.isArchived, for: conversation.id, undoManager: undoManager)
             }
@@ -218,6 +216,7 @@ struct AppCommands: Commands {
 
         Button("Find in Conversation") {
             store.isPresentingTimelineSearch = true
+            store.timelineSearchFocusTrigger += 1
         }
         .keyboardShortcut("f", modifiers: .command)
         .disabled(!canAccessWorkspace || store.selectedConversationID == nil)

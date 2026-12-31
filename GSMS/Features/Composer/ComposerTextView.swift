@@ -119,6 +119,8 @@ struct ComposerTextView: NSViewRepresentable {
         var lastConversationID: ConversationID
         var heightBinding: Binding<CGFloat>
         var isApplyingExternalText = false
+        /// Typing undo stays apart from the window's undo, which holds actions such as archiving.
+        private let typingUndoManager = UndoManager()
         private weak var textView: NSTextView?
         private weak var scrollView: NSScrollView?
         private var measureScheduled = false
@@ -128,6 +130,10 @@ struct ComposerTextView: NSViewRepresentable {
             self.textBinding = text
             self.heightBinding = height
             self.lastConversationID = lastConversationID
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            typingUndoManager
         }
 
         func observe(scrollView: NSScrollView, textView: NSTextView) {

@@ -10,7 +10,6 @@ struct GSMSApp: App {
     @State private var appLock: AppLockController
     private let isTestHost: Bool
     private let updates: Updates
-    private let archiveUndoManager = UndoManager()
 
     init() {
         let runningInTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -150,8 +149,7 @@ struct GSMSApp: App {
                 store: store,
                 appLock: appLock,
                 appDelegate: appDelegate,
-                updates: updates,
-                archiveUndoManager: archiveUndoManager
+                updates: updates
             )
         }
         .defaultSize(width: 1040, height: 680)

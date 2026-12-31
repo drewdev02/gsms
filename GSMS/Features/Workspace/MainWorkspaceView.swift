@@ -4,9 +4,10 @@ import SwiftUI
 struct MainWorkspaceView: View {
     @Bindable var store: ChatStore
     @Bindable var appLock: AppLockController
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(store: store)
                 .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 360)
         } detail: {
@@ -26,6 +27,9 @@ struct MainWorkspaceView: View {
             store.timelineSearchQuery = ""
             store.focusedMessageID = nil
             store.messageCommandRequest = nil
+        }
+        .onChange(of: store.sidebarSearchFocusTrigger) { _, _ in
+            columnVisibility = .all
         }
         .toolbar {
             ToolbarItemGroup {

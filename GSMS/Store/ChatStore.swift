@@ -32,6 +32,8 @@ final class ChatStore {
     var isPresentingQuickSwitcher = false
     var isPresentingTimelineSearch = false
     var timelineSearchQuery = ""
+    /// Incremented to return keyboard focus to the find bar when it is already open.
+    var timelineSearchFocusTrigger = 0
     var timelineSearchNextTrigger = 0
     var timelineSearchPreviousTrigger = 0
     /// Incremented to move keyboard focus to the sidebar search field.

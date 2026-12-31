@@ -27,7 +27,7 @@ struct ComposerView: View {
 
     /// Only RCS conversations can be forced to RCS; SMS conversations always send as SMS.
     fileprivate var forcesRCS: Bool {
-        conversation.isRCS && sendMethod == .rcsOnly
+        conversation.isRCS && sendMethod == .preferRCS
     }
 
     fileprivate var fontScale: Double {
@@ -146,27 +146,27 @@ struct ComposerView: View {
     }
 
     private var sendMethodButton: some View {
-        let isRCSOnly = sendMethod == .rcsOnly
+        let prefersRCS = sendMethod == .preferRCS
         return Button {
-            sendMethods.setMethod(isRCSOnly ? .automatic : .rcsOnly, for: conversation.id)
+            sendMethods.setMethod(prefersRCS ? .automatic : .preferRCS, for: conversation.id)
         } label: {
-            Text(isRCSOnly ? "RCS only" : "Automatic")
+            Text(prefersRCS ? "Prefer RCS" : "Automatic")
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 5)
                 .background(
                     Capsule().fill(
-                        isRCSOnly ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.14)
+                        prefersRCS ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.14)
                     )
                 )
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Send method")
-        .accessibilityValue(isRCSOnly ? "RCS only" : "Automatic")
+        .accessibilityValue(prefersRCS ? "Prefer RCS" : "Automatic")
         .help(
-            isRCSOnly
-                ? "Always send as RCS. Choose Automatic to let your phone pick RCS or SMS."
-                : "Your phone picks RCS or SMS for each message. Choose RCS only to always send as RCS."
+            prefersRCS
+                ? "Asks your phone to send as RCS. Click to let your phone pick RCS or SMS."
+                : "Your phone picks RCS or SMS for each message. Click to ask for RCS."
         )
     }
 

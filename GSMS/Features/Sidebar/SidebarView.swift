@@ -232,7 +232,7 @@ struct SidebarView: View {
         } label: {
             Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
         }
-        .help(isPinned ? "Stop pinning this conversation on This Mac" : "Pin this conversation to the top on This Mac")
+        .help(isPinned ? "Stop pinning this conversation on this Mac" : "Pin this conversation to the top on this Mac")
 
         Button {
             Task { await store.toggleLocalUnread(for: conversation.id) }
@@ -242,7 +242,7 @@ struct SidebarView: View {
                 systemImage: isUnread ? "envelope.open" : "envelope.badge"
             )
         }
-        .help(isUnread ? "Marks the conversation as read" : "Shows an unread dot on This Mac only")
+        .help(isUnread ? "Marks the conversation as read" : "Shows an unread dot on this Mac only")
 
         Button {
             Task { await store.toggleMute(for: conversation.id) }

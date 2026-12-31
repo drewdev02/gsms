@@ -42,6 +42,13 @@ struct HotKeyRecorderView: View {
                 }
             }
         }
+        .onChange(of: isRecording) { _, recording in setRecording(recording) }
+        .onDisappear { setRecording(false) }
+    }
+
+    private func setRecording(_ recording: Bool) {
+        HotKeyRegistrationStatus.shared.isRecording = recording
+        preferences.onAccessoryPreferencesChanged?()
     }
 
     private var buttonTitle: String {

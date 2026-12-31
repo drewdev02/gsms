@@ -53,6 +53,7 @@ struct TimelineView: View {
                         query: $store.timelineSearchQuery,
                         matchCount: searchMatches.count,
                         activeIndex: activeMatchIndex,
+                        focusTrigger: store.timelineSearchFocusTrigger,
                         onStep: { delta in
                             stepSearchMatch(delta: delta, matches: searchMatches, proxy: proxy)
                         },

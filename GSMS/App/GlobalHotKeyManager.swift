@@ -16,6 +16,8 @@ private final class HotKeyHandlerBox: @unchecked Sendable {
 final class HotKeyRegistrationStatus {
     static let shared = HotKeyRegistrationStatus()
     var isRegistrationFailed = false
+    /// While Settings records a shortcut, the current one is released so pressing it can be recorded.
+    var isRecording = false
 }
 
 @MainActor
@@ -40,7 +42,8 @@ final class GlobalHotKeyManager {
     /// Calling it again after the shortcut changed re-registers with the new combination.
     func setEnabled(_ enabled: Bool) {
         guard !isTestHost else { return }
-        let target = enabled ? AppPreferences.storedGlobalHotKey(defaults: defaults).shortcut : nil
+        let isActive = enabled && !HotKeyRegistrationStatus.shared.isRecording
+        let target = isActive ? AppPreferences.storedGlobalHotKey(defaults: defaults).shortcut : nil
         if target == registeredShortcut {
             return
         }

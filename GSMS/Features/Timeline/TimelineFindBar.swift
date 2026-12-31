@@ -5,6 +5,7 @@ struct TimelineFindBar: View {
     @Binding var query: String
     let matchCount: Int
     let activeIndex: Int
+    let focusTrigger: Int
     let onStep: (Int) -> Void
     let onDone: () -> Void
 
@@ -22,7 +23,7 @@ struct TimelineFindBar: View {
                 .focused($isFieldFocused)
                 .accessibilityLabel("Find in conversation")
                 .onSubmit { onStep(1) }
-                .task { isFieldFocused = true }
+                .task(id: focusTrigger) { isFieldFocused = true }
 
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(matchCount == 0 ? "No matches" : "\(min(activeIndex + 1, matchCount)) of \(matchCount)")
