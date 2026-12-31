@@ -90,7 +90,7 @@ extension ChatStore {
     }
 
     private func attemptSilentRenewalIfNeeded() {
-        guard !silentRenewalAttempted,
+        guard !silentRenewalAttempted, !isReauthenticating,
             let renewer = activeSessionRenewer,
             let refresher = backend as? any SessionRefreshingBackend
         else {

@@ -35,7 +35,8 @@ extension FakeBackend {
             status: target.status,
             replyToMessageID: target.replyToMessageID,
             attachments: [demoPhoto],
-            reactions: [MessageReaction(emoji: "❤️", participantIDs: ["me-1"])]
+            reactions: [MessageReaction(emoji: "❤️", participantIDs: ["me-1"])],
+            transport: target.transport
         )
         return copy
     }

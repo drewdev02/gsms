@@ -33,6 +33,13 @@ final class SystemPasteboardWriter: PasteboardWriting {
 }
 
 extension ChatStore {
+    /// The code behind the one-time code banner, for the menu bar and other readers that need the detection.
+    var latestOTP: OTPDetection? {
+        otpBanner.map { OTPDetection(code: $0.code, confidence: .high) }
+    }
+
+    var otpBannerVisible: Bool { otpBanner != nil }
+
     static func makeDefaultPreferences() -> AppPreferences {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
             let pid = ProcessInfo.processInfo.processIdentifier
@@ -66,11 +73,13 @@ extension ChatStore {
     func clearOTPClipboardAndBanner() {
         otpClearTask?.cancel()
         otpClearTask = nil
+        otpHideTask?.cancel()
+        otpHideTask = nil
         if let lastCopiedOTP {
             pasteboard.clearIfCurrentMatches(lastCopiedOTP)
         }
         lastCopiedOTP = nil
-        setOTPBanner(detection: nil, visible: false)
+        setOTPBanner(nil)
     }
 
     func copyOTPToPasteboard(_ code: String) {
@@ -78,7 +87,9 @@ extension ChatStore {
         guard !cleaned.isEmpty else { return }
         pasteboard.setString(cleaned)
         lastCopiedOTP = cleaned
-        setOTPBanner(detection: OTPDetection(code: cleaned, confidence: .high), visible: true)
+        otpHideTask?.cancel()
+        otpHideTask = nil
+        setOTPBanner(OTPBanner(code: cleaned, isCopied: true))
 
         otpClearTask?.cancel()
         let clearDelay = preferences.otpClipboardClearDelaySeconds
@@ -97,14 +108,16 @@ extension ChatStore {
             if self.lastCopiedOTP == cleaned {
                 self.lastCopiedOTP = nil
             }
-            if self.latestOTP?.code == cleaned {
-                self.setOTPBanner(detection: nil, visible: false)
+            if self.otpBanner?.code == cleaned {
+                self.setOTPBanner(nil)
             }
         }
     }
 
     func dismissOTPBanner() {
-        setOTPBanner(detection: nil, visible: false)
+        otpHideTask?.cancel()
+        otpHideTask = nil
+        setOTPBanner(nil)
     }
 
     func resolvedMyParticipantID(for conversationID: ConversationID) -> String {
@@ -128,7 +141,23 @@ extension ChatStore {
         if shouldCopy {
             copyOTPToPasteboard(detection.code)
         } else {
-            setOTPBanner(detection: detection, visible: false)
+            showUncopiedOTP(detection.code)
+        }
+    }
+
+    /// Shows a detected code the user has not copied. It hides itself after `uncopiedOTPHideDelay`.
+    private func showUncopiedOTP(_ code: String) {
+        let banner = OTPBanner(code: code, isCopied: false)
+        setOTPBanner(banner)
+        otpHideTask?.cancel()
+        let delay = uncopiedOTPHideDelay
+        otpHideTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.otpHideTask = nil
+            if self.otpBanner == banner {
+                self.setOTPBanner(nil)
+            }
         }
     }
 
@@ -261,6 +290,7 @@ extension ChatStore {
             || message.status == .failed
             || message.temporaryID == message.id.rawValue
         if isLocalPlaceholder {
+            outgoingForceRCS.removeValue(forKey: message.temporaryID ?? message.id.rawValue)
             timelineModel.removeFailedMessage(id: message.id, in: message.conversationID)
             scheduleSnapshotSave()
             return
