@@ -17,35 +17,27 @@ struct MainWorkspaceView: View {
             .overlay(alignment: .top) {
                 OTPToastBanner(store: store)
             }
-        }
-        .overlay {
-            if store.isPresentingQuickSwitcher {
-                ZStack {
-                    Color.black.opacity(0.28)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            store.isPresentingQuickSwitcher = false
-                        }
-                    QuickSwitcherModal(store: store) {
-                        store.isPresentingQuickSwitcher = false
-                    }
-                    .padding(.top, 60)
-                }
+            .sheet(isPresented: $store.isPresentingQuickSwitcher) {
+                QuickSwitcherModal(store: store)
             }
         }
         .onChange(of: store.selectedConversationID) { _, _ in
             store.isPresentingTimelineSearch = false
             store.timelineSearchQuery = ""
+            store.focusedMessageID = nil
+            store.messageCommandRequest = nil
         }
         .toolbar {
             ToolbarItemGroup {
-                Button {
-                    appLock.lockNow()
-                } label: {
-                    Label("Lock GSMS", systemImage: "lock.fill")
+                if appLock.isConfigured {
+                    Button {
+                        appLock.lockNow()
+                    } label: {
+                        Label("Lock GSMS", systemImage: "lock.fill")
+                    }
+                    .disabled(appLock.isLocked)
+                    .help("Lock GSMS (⌘L)")
                 }
-                .disabled(!appLock.isConfigured || appLock.isLocked)
-                .help("Lock GSMS (⌘L)")
 
                 Button {
                     store.isPresentingNewConversation = true
@@ -53,27 +45,6 @@ struct MainWorkspaceView: View {
                     Label("New Message", systemImage: "square.and.pencil")
                 }
                 .help("New Message (⌘N)")
-
-                Button {
-                    Task { await store.refreshConversations() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(store.isSyncing || store.isReconnecting)
-                .help("Refresh conversations and messages")
-
-                Button {
-                    Task { await store.reconnect() }
-                } label: {
-                    Label("Reconnect", systemImage: "bolt.horizontal.circle")
-                }
-                .disabled(
-                    store.isSyncing
-                        || store.isReconnecting
-                        || store.connectionHealth == .connecting
-                        || store.connectionHealth == .reconnecting
-                )
-                .help("Reconnect to your phone")
             }
         }
         .navigationTitle(store.selectedConversation?.title ?? "GSMS")
