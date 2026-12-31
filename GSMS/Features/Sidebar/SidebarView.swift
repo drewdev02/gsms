@@ -3,34 +3,88 @@ import SwiftUI
 
 struct SidebarView: View {
     @Bindable var store: ChatStore
-    @State private var pendingDeleteConversation: Conversation?
+    @Environment(\.undoManager) private var undoManager
+    @FocusState private var isSearchFocused: Bool
+    @State private var messageSearch = MessageSearchResults()
+
+    /// Message hits for one query. The sidebar recomputes them shortly after the query changes, not on every redraw.
+    private struct MessageSearchResults: Equatable {
+        var query = ""
+        var hits: [MessageSearchHit] = []
+    }
+
+    private var model: ConversationsModel { store.conversationsModel }
+
+    private var trimmedQuery: String {
+        model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSearching: Bool {
+        !trimmedQuery.isEmpty
+    }
+
+    /// Hits are shown only when they were computed for the query now typed.
+    private var hitsAreCurrent: Bool {
+        messageSearch.query == trimmedQuery
+    }
+
+    private var currentHits: [MessageSearchHit] {
+        hitsAreCurrent ? messageSearch.hits : []
+    }
+
+    private var pendingDeletion: Conversation? {
+        guard let id = store.conversationPendingDeletionID else { return nil }
+        return model.all.first { $0.id == id }
+    }
+
+    private var showsMenuBarOffer: Bool {
+        !store.preferences.showMenuBarItem && !store.preferences.hasAnsweredMenuBarPrompt
+    }
 
     var body: some View {
-        let model = store.conversationsModel
         List(selection: selectionBinding) {
-            ForEach(model.filtered) { conversation in
-                ConversationRowView(
-                    conversation: conversation,
-                    isPinned: model.isPinned(conversation.id),
-                    isUnread: model.isEffectiveUnread(conversation),
-                    density: store.preferences.messageDensity
-                )
-                .tag(conversation.id)
-                .contextMenu {
-                    contextMenuItems(for: conversation)
+            if isSearching {
+                if !model.filtered.isEmpty {
+                    Section("Conversations") {
+                        conversationRows
+                    }
                 }
+                if !currentHits.isEmpty {
+                    Section {
+                        ForEach(currentHits) { hit in
+                            Button {
+                                Task { await store.openMessageSearchHit(hit) }
+                            } label: {
+                                MessageSearchRowView(hit: hit, fontScale: store.preferences.fontScale)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text("Messages")
+                    } footer: {
+                        Text("Searches messages loaded on this Mac.")
+                    }
+                }
+            } else {
+                conversationRows
             }
         }
         .listStyle(.sidebar)
-        .searchable(
-            text: Binding(
-                get: { model.searchQuery },
-                set: { model.searchQuery = $0 }
-            ),
-            prompt: "Search messages or contacts"
-        )
+        .searchable(text: searchBinding, prompt: "Search messages or contacts")
+        .searchFocused($isSearchFocused)
+        .onChange(of: store.sidebarSearchFocusTrigger) { _, _ in
+            isSearchFocused = true
+        }
+        .task(id: trimmedQuery) {
+            await refreshMessageSearch()
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             folderPicker
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showsMenuBarOffer {
+                MenuBarOfferCard(preferences: store.preferences)
+            }
         }
         .overlay {
             emptyOverlay
@@ -38,14 +92,52 @@ struct SidebarView: View {
         .alert(
             "Delete Conversation?",
             isPresented: deleteConfirmationBinding,
-            presenting: pendingDeleteConversation
+            presenting: pendingDeletion
         ) { conversation in
             Button("Delete", role: .destructive) {
+                store.conversationPendingDeletionID = nil
                 Task { await store.deleteConversation(conversation.id) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) {
+                store.conversationPendingDeletionID = nil
+            }
         } message: { conversation in
-            Text("Delete \"\(conversation.title)\" from Google Messages on your phone?")
+            Text("\"\(conversation.title)\" will be deleted from this Mac and from your Android phone.")
+        }
+    }
+
+    @ViewBuilder
+    private var conversationRows: some View {
+        ForEach(model.filtered) { conversation in
+            conversationRow(for: conversation)
+        }
+    }
+
+    private func conversationRow(for conversation: Conversation) -> some View {
+        ConversationRowView(
+            conversation: conversation,
+            isPinned: model.isPinned(conversation.id),
+            isUnread: model.isEffectiveUnread(conversation),
+            isSelected: store.selectedConversationID == conversation.id,
+            style: ConversationRowStyle(
+                density: store.preferences.messageDensity,
+                fontScale: store.preferences.fontScale,
+                photoData: store.avatarImageData(for: conversation)
+            )
+        )
+        .tag(conversation.id)
+        .contextMenu {
+            contextMenuItems(for: conversation)
+        }
+        .swipeActions(edge: .trailing) {
+            Button {
+                setArchived(!conversation.isArchived, for: conversation)
+            } label: {
+                Label(
+                    conversation.isArchived ? "Move to Inbox" : "Archive",
+                    systemImage: conversation.isArchived ? "tray.and.arrow.up" : "archivebox"
+                )
+            }
         }
     }
 
@@ -58,11 +150,18 @@ struct SidebarView: View {
         )
     }
 
+    private var searchBinding: Binding<String> {
+        Binding(
+            get: { model.searchQuery },
+            set: { model.searchQuery = $0 }
+        )
+    }
+
     private var deleteConfirmationBinding: Binding<Bool> {
         Binding(
-            get: { pendingDeleteConversation != nil },
+            get: { pendingDeletion != nil },
             set: { isPresented in
-                if !isPresented { pendingDeleteConversation = nil }
+                if !isPresented { store.conversationPendingDeletionID = nil }
             }
         )
     }
@@ -80,28 +179,47 @@ struct SidebarView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .disabled(isSearching)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
     }
 
     @ViewBuilder
     private var emptyOverlay: some View {
-        if store.conversationsModel.filtered.isEmpty {
+        if isSearching {
+            // The folder picker is disabled while searching, so this only waits for the message results.
+            if model.filtered.isEmpty && hitsAreCurrent && messageSearch.hits.isEmpty {
+                ContentUnavailableView.search(text: trimmedQuery)
+            }
+        } else if model.filtered.isEmpty {
             ContentUnavailableView(
                 store.isSyncing ? "Syncing conversations..." : "No conversations",
                 systemImage: "bubble.left.and.bubble.right",
-                description: Text(emptyDescription)
+                description: Text(
+                    store.conversationsModel.selectedFolder == .archived
+                        ? "Archived conversations will appear here."
+                        : "Start a new conversation or wait for your phone to sync."
+                )
             )
         }
     }
 
-    private var emptyDescription: String {
-        if !store.conversationsModel.searchQuery.isEmpty {
-            return "No matching conversations or contacts."
+    private func refreshMessageSearch() async {
+        let query = trimmedQuery
+        guard !query.isEmpty else {
+            messageSearch = MessageSearchResults()
+            return
         }
-        return store.conversationsModel.selectedFolder == .archived
-            ? "Archived conversations will appear here."
-            : "Start a new conversation or wait for your phone to sync."
+        // Wait for a pause in typing; a new query cancels this task.
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
+        messageSearch = MessageSearchResults(query: query, hits: store.messageSearchHits(matching: query))
+    }
+
+    private func setArchived(_ archived: Bool, for conversation: Conversation) {
+        Task {
+            await store.setArchived(archived, for: conversation.id, undoManager: undoManager)
+        }
     }
 
     @ViewBuilder
@@ -112,17 +230,19 @@ struct SidebarView: View {
         Button {
             store.togglePin(for: conversation.id)
         } label: {
-            Label(isPinned ? "Unpin (Local)" : "Pin (Local)", systemImage: isPinned ? "pin.slash" : "pin")
+            Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
         }
+        .help(isPinned ? "Stop pinning this conversation on This Mac" : "Pin this conversation to the top on This Mac")
 
         Button {
             Task { await store.toggleLocalUnread(for: conversation.id) }
         } label: {
             Label(
-                isUnread ? "Mark as Read" : "Mark as Unread (Local)",
+                isUnread ? "Mark as Read" : "Mark as Unread",
                 systemImage: isUnread ? "envelope.open" : "envelope.badge"
             )
         }
+        .help(isUnread ? "Marks the conversation as read" : "Shows an unread dot on This Mac only")
 
         Button {
             Task { await store.toggleMute(for: conversation.id) }
@@ -134,7 +254,7 @@ struct SidebarView: View {
         }
 
         Button {
-            Task { await store.toggleArchive(for: conversation.id) }
+            setArchived(!conversation.isArchived, for: conversation)
         } label: {
             Label(
                 conversation.isArchived ? "Move to Inbox" : "Archive",
@@ -145,7 +265,7 @@ struct SidebarView: View {
         Divider()
 
         Button(role: .destructive) {
-            pendingDeleteConversation = conversation
+            store.conversationPendingDeletionID = conversation.id
         } label: {
             Label("Delete Conversation", systemImage: "trash")
         }
