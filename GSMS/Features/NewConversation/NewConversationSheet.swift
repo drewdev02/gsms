@@ -1,25 +1,14 @@
 import GSMSDomain
 import SwiftUI
 
-enum NewConversationRecipientPolicy {
-    static func canAddManualNumber(_ query: String, existingIDs: Set<String>) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.rangeOfCharacter(from: .letters) == nil else { return false }
-        let key = PhoneNormalization.matchingKey(trimmed)
-        guard key.count >= 5, key.allSatisfy(\.isNumber) else { return false }
-        return !existingIDs.contains(key)
-    }
-}
-
-private struct RecipientChip: Identifiable, Equatable {
-    let id: String
-    let displayName: String
-    let phoneNumber: String
-}
-
 struct NewConversationSheet: View {
+    private enum Field: Hashable {
+        case recipients
+    }
+
     @Bindable var store: ChatStore
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var focusedField: Field?
 
     @State private var query = ""
     @State private var recipients: [RecipientChip] = []
@@ -27,38 +16,33 @@ struct NewConversationSheet: View {
     @State private var preferRCSGroup = true
     @State private var isStarting = false
     @State private var errorMessage: String?
+    @State private var highlightedSuggestion: NewConversationRecipientPolicy.Suggestion?
+
+    private typealias Policy = NewConversationRecipientPolicy
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var matchingContacts: [Contact] {
-        let selectedKeys = Set(recipients.map(\.id))
-        let candidates = store.contacts.filter { contact in
-            !selectedKeys.contains(PhoneNormalization.matchingKey(contact.phoneNumber))
-        }
-        guard !trimmedQuery.isEmpty else { return candidates }
-        let queryKey = PhoneNormalization.matchingKey(trimmedQuery)
-        return candidates.filter { contact in
-            let displayPhone = contact.formattedNumber ?? contact.phoneNumber
-            if contact.name.localizedCaseInsensitiveContains(trimmedQuery)
-                || displayPhone.localizedCaseInsensitiveContains(trimmedQuery) {
-                return true
-            }
-            return !queryKey.isEmpty
-                && PhoneNormalization.matchingKey(contact.phoneNumber).contains(queryKey)
-        }
+        Policy.matchingContacts(
+            store.contacts,
+            query: trimmedQuery,
+            selectedKeys: Set(recipients.map(\.id))
+        )
     }
 
     private var canAddManualNumber: Bool {
-        NewConversationRecipientPolicy.canAddManualNumber(
-            trimmedQuery,
-            existingIDs: Set(recipients.map(\.id))
-        )
+        Policy.canAddManualNumber(trimmedQuery, existingIDs: Set(recipients.map(\.id)))
     }
 
     private var canStartConversation: Bool {
         (!recipients.isEmpty || canAddManualNumber) && !isStarting
+    }
+
+    /// The rows of the suggestions list, in display order.
+    private var suggestions: [Policy.Suggestion] {
+        (canAddManualNumber ? [.typedNumber] : []) + matchingContacts.map { .contact($0.id) }
     }
 
     var body: some View {
@@ -68,32 +52,22 @@ struct NewConversationSheet: View {
             recipientEntrySection
             Divider()
             contactsListSection
-            errorBanner
-            Divider()
-            footerBar
+            NewConversationFooter(
+                hint: footerHint,
+                errorMessage: errorMessage,
+                isStarting: isStarting,
+                canStart: canStartConversation
+            ) {
+                Task { await startConversation() }
+            }
         }
         .frame(minWidth: 430, idealWidth: 460, minHeight: 440, idealHeight: 490)
+        .defaultFocus($focusedField, .recipients)
+        .onChange(of: query) { _, _ in
+            highlightedSuggestion = nil
+        }
         .task {
             await store.refreshContacts()
-        }
-    }
-
-    @ViewBuilder
-    private var errorBanner: some View {
-        if let errorMessage {
-            Divider()
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .lineLimit(2)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(Color.red.opacity(0.08))
         }
     }
 
@@ -115,31 +89,21 @@ struct NewConversationSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("Type a contact name or phone number", text: $query)
                 .textFieldStyle(.roundedBorder)
+                .focused($focusedField, equals: .recipients)
+                .accessibilityLabel("Recipient")
                 .onSubmit {
-                    addFromSubmit()
+                    submitFromField()
+                }
+                .onKeyPress(.downArrow) {
+                    moveHighlight(by: 1)
+                }
+                .onKeyPress(.upArrow) {
+                    moveHighlight(by: -1)
                 }
 
             if !recipients.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(recipients) { chip in
-                            HStack(spacing: 4) {
-                                Text(chip.displayName)
-                                    .font(.caption.weight(.medium))
-                                Button {
-                                    recipients.removeAll { $0.id == chip.id }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-                        }
-                    }
+                RecipientChipsRow(chips: recipients) { chip in
+                    recipients.removeAll { $0.id == chip.id }
                 }
             }
 
@@ -161,21 +125,12 @@ struct NewConversationSheet: View {
     private var contactsListSection: some View {
         List {
             if canAddManualNumber {
-                Button {
+                NewConversationManualRow(
+                    query: trimmedQuery,
+                    isHighlighted: highlightedSuggestion == .typedNumber
+                ) {
                     addManualRecipient()
-                } label: {
-                    HStack {
-                        Image(systemName: "plus.circle.fill")
-                            .foregroundStyle(Color.accentColor)
-                        Text("Add \(trimmedQuery)")
-                            .font(.body.weight(.medium))
-                        Spacer()
-                        Text("Phone Number")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
                 }
-                .buttonStyle(.plain)
             }
 
             if matchingContacts.isEmpty && !canAddManualNumber {
@@ -186,37 +141,16 @@ struct NewConversationSheet: View {
                 )
             } else {
                 ForEach(matchingContacts) { contact in
-                    NewConversationContactRow(contact: contact) {
+                    NewConversationContactRow(
+                        contact: contact,
+                        isHighlighted: highlightedSuggestion == .contact(contact.id)
+                    ) {
                         addContact(contact)
                     }
                 }
             }
         }
         .listStyle(.inset)
-    }
-
-    private var footerBar: some View {
-        HStack {
-            Text(footerHint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button {
-                Task { await startConversation() }
-            } label: {
-                if isStarting {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Text("Start Chat")
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!canStartConversation)
-            .keyboardShortcut(.return, modifiers: .command)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 
     private var footerHint: String {
@@ -229,11 +163,48 @@ struct NewConversationSheet: View {
         return "\(recipients.count) recipients (\(preferRCSGroup ? "RCS Group" : "MMS"))"
     }
 
-    private func addFromSubmit() {
-        if canAddManualNumber {
+    private func moveHighlight(by step: Int) -> KeyPress.Result {
+        let ids = suggestions
+        guard !ids.isEmpty else { return .ignored }
+        highlightedSuggestion = Policy.nextHighlight(current: highlightedSuggestion, in: ids, step: step)
+        return .handled
+    }
+
+    /// Return activates the highlighted suggestion. Otherwise it adds what was typed,
+    /// or starts the chat when nothing is typed.
+    private func submitFromField() {
+        if let highlighted = highlightedSuggestion, suggestions.contains(highlighted) {
+            activate(highlighted)
+            return
+        }
+        let action = Policy.submitAction(
+            hasTypedText: !trimmedQuery.isEmpty,
+            canAddManualNumber: canAddManualNumber,
+            hasFirstMatch: !matchingContacts.isEmpty,
+            hasRecipients: !recipients.isEmpty && !isStarting
+        )
+        switch action {
+        case .addTypedNumber:
             addManualRecipient()
-        } else if let first = matchingContacts.first {
-            addContact(first)
+        case .addFirstMatch:
+            if let first = matchingContacts.first {
+                addContact(first)
+            }
+        case .startChat:
+            Task { await startConversation() }
+        case .nothing:
+            break
+        }
+    }
+
+    private func activate(_ suggestion: Policy.Suggestion) {
+        switch suggestion {
+        case .typedNumber:
+            addManualRecipient()
+        case .contact(let id):
+            if let contact = matchingContacts.first(where: { $0.id == id }) {
+                addContact(contact)
+            }
         }
     }
 
@@ -284,35 +255,5 @@ struct NewConversationSheet: View {
             errorMessage = store.connectionModel.errorMessage
                 ?? "Couldn't start conversation. Check your connection and phone number."
         }
-    }
-}
-
-private struct NewConversationContactRow: View {
-    let contact: Contact
-    let onSelect: () -> Void
-
-    var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 10) {
-                AvatarView(
-                    title: contact.name,
-                    hexColor: contact.avatarHexColor,
-                    isGroup: false,
-                    size: 28
-                )
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(contact.name)
-                        .font(.body.weight(.medium))
-                    Text(contact.formattedNumber ?? contact.phoneNumber)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "plus.circle")
-                    .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
