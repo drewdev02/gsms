@@ -13,6 +13,27 @@ enum QuickSwitcherDestination: Identifiable, Equatable {
             return "contact-\(contact.id)"
         }
     }
+
+    /// One VoiceOver label per row: name, unread count, archived state, then the last message.
+    var accessibilityLabel: String {
+        switch self {
+        case .conversation(let conv):
+            var parts = [conv.title]
+            if conv.unreadCount > 0 {
+                parts.append("\(conv.unreadCount) unread")
+            }
+            if conv.isArchived {
+                parts.append("Archived")
+            }
+            if !conv.snippet.isEmpty {
+                parts.append(conv.snippet)
+            }
+            return parts.joined(separator: ", ")
+        case .contact(let contact):
+            return [contact.name, contact.formattedNumber ?? contact.phoneNumber, "Start chat"]
+                .joined(separator: ", ")
+        }
+    }
 }
 
 enum QuickSwitcherFilter {
@@ -123,9 +144,11 @@ enum QuickSwitcherFilter {
     }
 }
 
+/// A modal sheet that owns the keyboard while it is open: typing filters, arrows move the highlight,
+/// Return opens, and Escape closes only this sheet.
 struct QuickSwitcherModal: View {
     @Bindable var store: ChatStore
-    let onDismiss: () -> Void
+    @Environment(\.dismiss) private var dismiss
 
     @State private var query = ""
     @State private var selectedIndex = 0
@@ -145,51 +168,32 @@ struct QuickSwitcherModal: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 TextField("Jump to conversation or contact…", text: $query)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($isSearchFocused)
                     .onSubmit { openHighlightedResult() }
-                Button("Esc") { onDismiss() }
+                    .onKeyPress(.upArrow) {
+                        moveSelection(delta: -1)
+                        return .handled
+                    }
+                    .onKeyPress(.downArrow) {
+                        moveSelection(delta: 1)
+                        return .handled
+                    }
+                Button("Cancel") { dismiss() }
                     .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
 
             Divider()
 
-            if results.isEmpty {
-                ContentUnavailableView(
-                    "No Matches",
-                    systemImage: "magnifyingglass",
-                    description: Text("Try a contact name or phone number.")
-                )
-                .frame(height: 220)
-            } else {
-                ScrollViewReader { proxy in
-                    List(Array(results.enumerated()), id: \.element.id) { index, item in
-                        resultRow(item, isHighlighted: index == selectedIndex)
-                            .id(item.id)
-                            .onTapGesture { open(item) }
-                    }
-                    .listStyle(.plain)
-                    .frame(maxHeight: 320)
-                    .onChange(of: selectedIndex) { _, newIndex in
-                        if results.indices.contains(newIndex) {
-                            proxy.scrollTo(results[newIndex].id, anchor: .center)
-                        }
-                    }
-                }
-            }
+            resultsList
         }
         .frame(width: 500)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(.quaternary, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.28), radius: 24, y: 12)
         .onAppear {
             selectedIndex = 0
             isSearchFocused = true
@@ -197,13 +201,43 @@ struct QuickSwitcherModal: View {
         .onChange(of: query) { _, _ in
             selectedIndex = 0
         }
-        .onKeyPress(.upArrow) {
-            moveSelection(delta: -1)
-            return .handled
+        .onChange(of: results.isEmpty) { _, isEmpty in
+            if isEmpty {
+                AccessibilityNotification.Announcement("No results").post()
+            }
         }
-        .onKeyPress(.downArrow) {
-            moveSelection(delta: 1)
-            return .handled
+    }
+
+    @ViewBuilder
+    private var resultsList: some View {
+        if results.isEmpty {
+            ContentUnavailableView(
+                "No Matches",
+                systemImage: "magnifyingglass",
+                description: Text("Try a contact name or phone number.")
+            )
+            .frame(height: 220)
+        } else {
+            ScrollViewReader { proxy in
+                List(Array(results.enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        open(item)
+                    } label: {
+                        resultRow(item, isHighlighted: index == selectedIndex)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.accessibilityLabel)
+                    .accessibilityAddTraits(index == selectedIndex ? .isSelected : [])
+                    .id(item.id)
+                }
+                .listStyle(.plain)
+                .frame(maxHeight: 320)
+                .onChange(of: selectedIndex) { _, newIndex in
+                    if results.indices.contains(newIndex) {
+                        proxy.scrollTo(results[newIndex].id, anchor: .center)
+                    }
+                }
+            }
         }
     }
 
@@ -228,7 +262,8 @@ struct QuickSwitcherModal: View {
                     title: conv.title,
                     hexColor: conv.avatarHexColor,
                     isGroup: conv.isGroup,
-                    size: 28
+                    size: 28,
+                    imageData: store.avatarImageData(for: conv)
                 )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(conv.title)
@@ -253,7 +288,8 @@ struct QuickSwitcherModal: View {
                     title: contact.name,
                     hexColor: contact.avatarHexColor,
                     isGroup: false,
-                    size: 28
+                    size: 28,
+                    imageData: contact.imageData
                 )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(contact.name)
@@ -273,6 +309,8 @@ struct QuickSwitcherModal: View {
     private func moveSelection(delta: Int) {
         guard !results.isEmpty else { return }
         selectedIndex = min(max(0, selectedIndex + delta), results.count - 1)
+        guard results.indices.contains(selectedIndex) else { return }
+        AccessibilityNotification.Announcement(results[selectedIndex].accessibilityLabel).post()
     }
 
     private func openHighlightedResult() {
@@ -281,7 +319,7 @@ struct QuickSwitcherModal: View {
     }
 
     private func open(_ item: QuickSwitcherDestination) {
-        onDismiss()
+        dismiss()
         Task {
             switch item {
             case .conversation(let conv):

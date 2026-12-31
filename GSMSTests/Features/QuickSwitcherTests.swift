@@ -98,4 +98,44 @@ struct QuickSwitcherTests {
         let hits = TimelineSearch.matchingMessageIDs(in: [m1, m2, deleted], query: "invoice")
         #expect(hits == [m1.id, m2.id])
     }
+
+    @Test func rowAccessibilityLabelCombinesNameUnreadCountAndLastMessage() {
+        let unread = Conversation(
+            id: ConversationID(rawValue: "c-ana"),
+            title: "Ana García",
+            snippet: "Nos vemos mañana",
+            lastMessageAt: Date(timeIntervalSince1970: 100),
+            unreadCount: 2,
+            isMuted: false,
+            isArchived: false,
+            isRCS: false,
+            isGroup: false
+        )
+        #expect(
+            QuickSwitcherDestination.conversation(unread).accessibilityLabel
+                == "Ana García, 2 unread, Nos vemos mañana"
+        )
+
+        let quietArchived = Conversation(
+            id: ConversationID(rawValue: "c-bob"),
+            title: "Bob Smith",
+            snippet: "",
+            lastMessageAt: Date(timeIntervalSince1970: 100),
+            unreadCount: 0,
+            isMuted: false,
+            isArchived: true,
+            isRCS: false,
+            isGroup: false
+        )
+        #expect(
+            QuickSwitcherDestination.conversation(quietArchived).accessibilityLabel
+                == "Bob Smith, Archived"
+        )
+
+        let contact = Contact(id: "ct-charlie", name: "Charlie Vance", phoneNumber: "+15550102999")
+        #expect(
+            QuickSwitcherDestination.contact(contact).accessibilityLabel
+                == "Charlie Vance, +15550102999, Start chat"
+        )
+    }
 }
