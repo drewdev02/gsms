@@ -19,9 +19,17 @@ struct ComposerTextView: NSViewRepresentable {
     let conversationID: ConversationID
     @Binding var text: String
     @Binding var contentHeight: CGFloat
+    let accessibilityLabel: String
     let placeholder: String
+    let fontScale: Double
     let onSubmit: () -> Void
     var onPasteAttachments: (([OutgoingAttachment], [String]) -> Void)?
+
+    /// Body text at the user's text size. The measured height follows this font.
+    static func font(scale: Double) -> NSFont {
+        let base = NSFont.preferredFont(forTextStyle: .body).pointSize
+        return NSFont.systemFont(ofSize: base * scale)
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text, height: $contentHeight, lastConversationID: conversationID)
@@ -46,7 +54,7 @@ struct ComposerTextView: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.drawsBackground = false
-        textView.font = NSFont.preferredFont(forTextStyle: .body)
+        textView.font = Self.font(scale: fontScale)
         textView.textColor = .labelColor
         textView.textContainerInset = NSSize(width: 4, height: 6)
         textView.isVerticallyResizable = true
@@ -60,7 +68,8 @@ struct ComposerTextView: NSViewRepresentable {
         textView.string = text
         textView.onSubmit = onSubmit
         textView.onPasteAttachments = onPasteAttachments
-        textView.setAccessibilityLabel(placeholder)
+        textView.setAccessibilityLabel(accessibilityLabel)
+        textView.setAccessibilityPlaceholderValue(placeholder)
 
         scrollView.documentView = textView
         scrollView.postsFrameChangedNotifications = true
@@ -72,8 +81,14 @@ struct ComposerTextView: NSViewRepresentable {
         guard let textView = scrollView.documentView as? SubmitInterceptingTextView else { return }
         textView.onSubmit = onSubmit
         textView.onPasteAttachments = onPasteAttachments
-        textView.setAccessibilityLabel(placeholder)
+        textView.setAccessibilityLabel(accessibilityLabel)
+        textView.setAccessibilityPlaceholderValue(placeholder)
         context.coordinator.textBinding = $text
+
+        let font = Self.font(scale: fontScale)
+        if textView.font?.pointSize != font.pointSize {
+            textView.font = font
+        }
 
         let switchedConversation = context.coordinator.lastConversationID != conversationID
         if switchedConversation {

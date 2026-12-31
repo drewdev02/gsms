@@ -26,7 +26,8 @@ struct AttachmentDraftChip: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .help("Remove Attachment")
+            .accessibilityLabel("Remove \(attachment.fileName)")
+            .help("Remove attachment")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -44,11 +45,13 @@ struct AttachmentDraftChip: View {
                 .scaledToFill()
                 .frame(width: 28, height: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .accessibilityHidden(true)
         } else {
             Image(systemName: iconName)
                 .font(.body)
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
         }
     }
 
