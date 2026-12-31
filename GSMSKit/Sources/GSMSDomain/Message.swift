@@ -67,6 +67,31 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+extension Message {
+    /// Returns this message, or a copy carrying `known` when this copy does not report a transport.
+    /// Use it wherever a newer copy of a message replaces an older one, so a missing value never erases a known one.
+    public func keepingTransport(from known: MessageTransport?) -> Message {
+        guard transport == nil, let known else { return self }
+        return Message(
+            id: id,
+            temporaryID: temporaryID,
+            conversationID: conversationID,
+            senderName: senderName,
+            participantID: participantID,
+            isOutgoing: isOutgoing,
+            body: body,
+            sentAt: sentAt,
+            status: status,
+            replyToMessageID: replyToMessageID,
+            isTombstone: isTombstone,
+            failureReason: failureReason,
+            attachments: attachments,
+            reactions: reactions,
+            transport: known
+        )
+    }
+}
+
 public struct MessageCursor: Hashable, Sendable, Codable {
     public let lastItemID: String
     public let lastItemTimestamp: Int64

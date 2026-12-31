@@ -78,6 +78,8 @@ extension ChatStore {
 
     func retryMessage(_ message: Message) async {
         let tempID = UUID().uuidString.lowercased()
+        // Reuse the original send's choice; after a relaunch it is unknown, so let the phone choose.
+        let forceRCS = outgoingForceRCS.removeValue(forKey: message.temporaryID ?? message.id.rawValue) ?? false
         let conv = conversationsModel.all.first { $0.id == message.conversationID }
         let draft = draftsModel.draft(for: message.conversationID)
         let defaultSIM = connectionModel.simCards.first(where: \.isDefault)?.simNumber
@@ -123,7 +125,7 @@ extension ChatStore {
             temporaryID: tempID,
             participantID: message.participantID,
             simNumber: simNumber,
-            forceRCS: false,
+            forceRCS: forceRCS,
             replyToMessageID: message.replyToMessageID,
             attachments: outgoingAttachments
         )
@@ -178,19 +180,7 @@ extension ChatStore {
 
     func toggleArchive(for conversationID: ConversationID) async {
         guard let conv = conversationsModel.all.first(where: { $0.id == conversationID }) else { return }
-        let next = !conv.isArchived
-        conversationsModel.updateArchived(next, for: conversationID)
-        if next, selectedConversationID == conversationID {
-            updateSelectedConversationID(nil)
-        }
-        scheduleSnapshotSave()
-        do {
-            try await backend.setConversationArchived(conversationID: conversationID, archived: next)
-            conversationsModel.updateArchived(next, for: conversationID)
-        } catch {
-            conversationsModel.updateArchived(!next, for: conversationID)
-            connectionModel.errorMessage = Redaction.scrub(error.localizedDescription)
-        }
+        await setArchived(!conv.isArchived, for: conversationID, undoManager: nil)
     }
 
     func deleteConversation(_ conversationID: ConversationID) async {
@@ -229,7 +219,7 @@ extension ChatStore {
             let conv = try await backend.getOrCreateConversation(
                 numbers: cleaned,
                 rcsGroupName: rcsGroupName,
-                createRCSGroup: createRCSGroup || cleaned.count > 1
+                createRCSGroup: createRCSGroup
             )
             conversationsModel.merge([conv])
             await selectConversation(conv.id)
@@ -277,8 +267,10 @@ extension ChatStore {
     }
 
     func dispatchSend(_ request: SendMessageRequest) async {
+        outgoingForceRCS[request.temporaryID] = request.forceRCS
         do {
             try await backend.sendMessage(request)
+            outgoingForceRCS.removeValue(forKey: request.temporaryID)
         } catch {
             let safe = Redaction.scrub(error.localizedDescription)
             timelineModel.markSendFailed(temporaryID: request.temporaryID, in: request.conversationID, reason: safe)

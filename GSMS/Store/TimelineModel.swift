@@ -81,7 +81,8 @@ final class TimelineModel {
                     isTombstone: message.isTombstone,
                     failureReason: message.failureReason ?? "Send interrupted before completion",
                     attachments: message.attachments,
-                    reactions: message.reactions
+                    reactions: message.reactions,
+                    transport: message.transport
                 )
             }
             messagesByConversation[id] = deduplicateAndSort(cleaned)
@@ -90,7 +91,13 @@ final class TimelineModel {
 
     func replaceFirstPage(_ page: MessagesPage, for conversationID: ConversationID) {
         let existing = (messagesByConversation[conversationID] ?? []).filter { !$0.isTombstone }
-        let incoming = page.messages.filter { !$0.isTombstone }
+        let knownTransports = Dictionary(
+            existing.compactMap { item in item.transport.map { (item.id, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let incoming = page.messages.filter { !$0.isTombstone }.map { message in
+            message.keepingTransport(from: knownTransports[message.id])
+        }
         let earliestPageDate = incoming.map(\.sentAt).min()
         let preserved = existing.filter { item in
             if item.status == .sending || item.status == .failed {
@@ -162,9 +169,9 @@ final class TimelineModel {
            let matchIndex = list.firstIndex(where: {
                $0.id.rawValue == tempID || ($0.temporaryID != nil && $0.temporaryID == tempID)
            }) {
-            list[matchIndex] = message
+            list[matchIndex] = message.keepingTransport(from: list[matchIndex].transport)
         } else if let idIndex = list.firstIndex(where: { $0.id == message.id }) {
-            list[idIndex] = message
+            list[idIndex] = message.keepingTransport(from: list[idIndex].transport)
         } else {
             list.append(message)
         }
@@ -193,7 +200,8 @@ final class TimelineModel {
             isTombstone: old.isTombstone,
             failureReason: reason,
             attachments: old.attachments,
-            reactions: old.reactions
+            reactions: old.reactions,
+            transport: old.transport
         )
         messagesByConversation[conversationID] = list
     }
@@ -269,7 +277,7 @@ final class TimelineModel {
                 }
                 idByTemp[temp] = msg.id
             }
-            byID[msg.id] = msg
+            byID[msg.id] = msg.keepingTransport(from: byID[msg.id]?.transport)
         }
 
         return byID.values.sorted { $0.sentAt < $1.sentAt }
@@ -309,7 +317,8 @@ extension TimelineModel {
             isTombstone: target.isTombstone,
             failureReason: target.failureReason,
             attachments: target.attachments,
-            reactions: updated
+            reactions: updated,
+            transport: target.transport
         )
         replaceMessages(list, for: conversationID)
     }

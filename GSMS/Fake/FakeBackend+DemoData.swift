@@ -160,7 +160,11 @@ extension FakeBackend {
 
         var threads = makeSecondaryDemoThreads(now: now)
         threads[demo1] = enrichDemoHistoryWithMedia(history)
-        return threads
+        // Demo messages travel the same way as their conversation: RCS threads over RCS, the rest over SMS.
+        let rcsIDs = Set(demoConversations.filter(\.isRCS).map(\.id))
+        return threads.mapValues { messages in
+            messages.map { $0.keepingTransport(from: rcsIDs.contains($0.conversationID) ? .rcs : .sms) }
+        }
     }
 
     private static func makeSecondaryDemoThreads(now: Date) -> [ConversationID: [Message]] {

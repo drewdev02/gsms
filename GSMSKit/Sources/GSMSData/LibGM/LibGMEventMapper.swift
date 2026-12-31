@@ -140,8 +140,23 @@ public enum LibGMEventMapper {
             isTombstone: isTombstone,
             failureReason: statusType.sendFailureDescription,
             attachments: attachments,
-            reactions: reactions
+            reactions: reactions,
+            transport: mapTransport(msg.type)
         )
+    }
+
+    /// Maps the phone's message `type`: 1 SMS, 2 downloaded MMS, 3 undownloaded MMS, 4 RCS.
+    static func mapTransport(_ type: Int64) -> MessageTransport? {
+        switch type {
+        case 1:
+            return .sms
+        case 2, 3:
+            return .mms
+        case 4:
+            return .rcs
+        default:
+            return nil
+        }
     }
 
     public static func mapTyping(_ typing: Events_TypingData) -> TypingEvent {

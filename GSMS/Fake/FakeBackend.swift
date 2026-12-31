@@ -28,6 +28,8 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
     private var storedBlobs: [String: Data]
     private var failNextConnectError: Error?
     private var failNextSendError: Error?
+    private var failNextArchiveError: Error?
+    private(set) var lastCreateRCSGroupFlag: Bool?
 
     init(
         initiallyPaired: Bool = false,
@@ -52,6 +54,10 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
 
     func setNextSendError(_ error: Error?) {
         failNextSendError = error
+    }
+
+    func setNextArchiveError(_ error: Error?) {
+        failNextArchiveError = error
     }
 
     func emit(_ event: ChatEvent) {
@@ -130,6 +136,7 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
             throw failNextSendError
         }
         let mappedAttachments = makeEchoedAttachments(from: request)
+        let isRCSThread = storedConversations.first { $0.id == request.conversationID }?.isRCS == true
         let echoed = Message(
             id: MessageID(rawValue: "srv-\(request.temporaryID)"),
             temporaryID: request.temporaryID,
@@ -141,7 +148,8 @@ actor FakeBackend: MessagesBackend, SessionRefreshingBackend {
             sentAt: Date(),
             status: .sent,
             replyToMessageID: request.replyToMessageID,
-            attachments: mappedAttachments
+            attachments: mappedAttachments,
+            transport: isRCSThread ? .rcs : .sms
         )
         var list = storedMessages[request.conversationID] ?? []
         list.append(echoed)
@@ -245,6 +253,10 @@ extension FakeBackend {
     }
 
     func setConversationArchived(conversationID: ConversationID, archived: Bool) async throws {
+        if let failNextArchiveError {
+            self.failNextArchiveError = nil
+            throw failNextArchiveError
+        }
         guard let idx = storedConversations.firstIndex(where: { $0.id == conversationID }) else { return }
         let conv = storedConversations[idx]
         storedConversations[idx] = Conversation(
@@ -280,6 +292,7 @@ extension FakeBackend {
         rcsGroupName: String?,
         createRCSGroup: Bool
     ) async throws -> Conversation {
+        lastCreateRCSGroupFlag = createRCSGroup
         let joined = numbers.joined(separator: ", ")
         let title = (rcsGroupName?.isEmpty == false) ? rcsGroupName! : joined
         let id = ConversationID(rawValue: "demo-\(UUID().uuidString.prefix(6))")
@@ -290,8 +303,8 @@ extension FakeBackend {
             lastMessageAt: Date(),
             unreadCount: 0,
             isMuted: false,
-            isRCS: createRCSGroup || numbers.count > 1,
-            isGroup: createRCSGroup || numbers.count > 1
+            isRCS: createRCSGroup,
+            isGroup: numbers.count > 1
         )
         storedConversations.insert(created, at: 0)
         storedMessages[id] = []
@@ -369,7 +382,8 @@ extension FakeBackend {
                 isTombstone: target.isTombstone,
                 failureReason: target.failureReason,
                 attachments: target.attachments,
-                reactions: updatedReactions
+                reactions: updatedReactions,
+                transport: target.transport
             )
             list[idx] = replaced
             storedMessages[convID] = list

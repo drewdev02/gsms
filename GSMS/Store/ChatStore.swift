@@ -24,8 +24,10 @@ final class ChatStore {
     private(set) var isReconnecting = false
     private(set) var isWindowVisible = true
     private(set) var isFrontmostKey = true
-    private(set) var latestOTP: OTPDetection?
-    private(set) var otpBannerVisible = false
+    /// The one-time code banner, or nil when hidden.
+    private(set) var otpBanner: OTPBanner?
+    /// True after a Google sign-in renewal failed, so the banner offers Pair Again.
+    var reauthenticationFailed = false
     var isPresentingNewConversation = false
     var isPresentingQuickSwitcher = false
     var isPresentingTimelineSearch = false
@@ -71,9 +73,15 @@ final class ChatStore {
     @ObservationIgnored private var activeConnectTask: Task<Void, Never>?
     @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
     @ObservationIgnored var renewalTask: Task<Void, Never>?
+    @ObservationIgnored var reauthenticationTask: Task<Void, Never>?
     @ObservationIgnored var otpClearTask: Task<Void, Never>?
+    @ObservationIgnored var otpHideTask: Task<Void, Never>?
     @ObservationIgnored var lastCopiedOTP: String?
     @ObservationIgnored var otpClearDelayOverride: Duration?
+    /// How long an uncopied code stays in the banner before it hides itself.
+    @ObservationIgnored var uncopiedOTPHideDelay: Duration = .seconds(30)
+    /// The `forceRCS` used for each outgoing message still in flight or failed, keyed by temporary ID.
+    @ObservationIgnored var outgoingForceRCS: [String: Bool] = [:]
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored var hasCompletedInitialSync = false
     @ObservationIgnored private var didAttemptSilentRenewal = false
@@ -193,6 +201,11 @@ final class ChatStore {
         isSyncing = false
         renewalTask?.cancel()
         renewalTask = nil
+        reauthenticationTask?.cancel()
+        reauthenticationTask = nil
+        isReauthenticating = false
+        reauthenticationFailed = false
+        outgoingForceRCS.removeAll()
         snapshotSaveTask?.cancel()
         snapshotSaveTask = nil
         try? await snapshotStore?.clear()
@@ -279,8 +292,13 @@ final class ChatStore {
         contacts = newContacts
     }
 
-    func setOTPBanner(detection: OTPDetection?, visible: Bool) {
-        latestOTP = detection
-        otpBannerVisible = visible
+    func setOTPBanner(_ banner: OTPBanner?) {
+        otpBanner = banner
     }
+}
+
+/// A one-time code shown in the banner. `isCopied` is false when the code was detected but left on screen only.
+struct OTPBanner: Equatable {
+    let code: String
+    let isCopied: Bool
 }
