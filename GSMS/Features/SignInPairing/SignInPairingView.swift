@@ -17,7 +17,7 @@ struct SignInPairingView: View {
             case .waitingForAuth:
                 waitingForAuthView
             case .startingPairing:
-                ProgressView("Requesting pairing emoji from your phone...")
+                ProgressView("Asking your phone for a matching emoji...")
             case .pairingEmoji(let emoji, let deviceIndex):
                 emojiConfirmationView(emoji: emoji, deviceIndex: deviceIndex)
             case .qrCode(let url):
@@ -94,10 +94,10 @@ struct SignInPairingView: View {
             }
             .buttonStyle(.link)
 
-            DisclosureGroup("Multiple Android devices?", isExpanded: $showAdvancedDevicePicker) {
-                Picker("Target device index", selection: $flow.deviceIndex) {
+            DisclosureGroup("Have more than one phone?", isExpanded: $showAdvancedDevicePicker) {
+                Picker("Which phone?", selection: $flow.deviceIndex) {
                     ForEach(0..<4, id: \.self) { idx in
-                        Text("Device \(idx + 1)").tag(idx)
+                        Text("Phone \(idx + 1)").tag(idx)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -133,15 +133,21 @@ struct SignInPairingView: View {
                 .font(.system(size: 72))
                 .padding(20)
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            Text("Confirm this emoji on your Android phone")
+                .accessibilityLabel("Pairing emoji \(emoji)")
+            Text("Tap this emoji on your phone")
                 .font(.headline)
-            Text("Device slot \(deviceIndex + 1) — Tap the matching emoji in Google Messages.")
+            Text("Phone \(deviceIndex + 1). Google Messages should show the same emoji.")
                 .foregroundStyle(.secondary)
                 .font(.callout)
+            Text("If the emoji doesn't show up on your phone, try another one.")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
             ProgressView()
                 .controlSize(.small)
             HStack(spacing: 12) {
-                Button("Try next device") {
+                Button("Try another phone") {
                     flow.tryNextDevice()
                 }
                 .buttonStyle(.bordered)
@@ -154,12 +160,33 @@ struct SignInPairingView: View {
         }
     }
 
+    private static let qrPairingSteps = [
+        "Open Google Messages on your phone.",
+        "Tap your profile picture.",
+        "Tap Device pairing.",
+        "Tap QR code scanner.",
+        "Scan this code."
+    ]
+
     private func qrPairingView(url: String) -> some View {
         VStack(spacing: 14) {
             QRCodeImage(text: url)
                 .frame(width: 220, height: 220)
-            Text("Scan with Google Messages on your Android phone")
+            Text("Pair with your phone")
                 .font(.headline)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(Self.qrPairingSteps.enumerated()), id: \.offset) { index, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(index + 1).")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text(step)
+                            .font(.callout)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .frame(maxWidth: 300, alignment: .leading)
             HStack(spacing: 12) {
                 Button("Refresh QR") {
                     flow.beginQRPairing()

@@ -24,11 +24,13 @@ struct VoiceRecorderBar: View {
                     .foregroundStyle(.red)
             }
             .buttonStyle(.plain)
-            .help("Cancel Voice Note")
+            .accessibilityLabel("Cancel voice message")
+            .help("Cancel voice message")
 
             Circle()
                 .fill(Color.red)
                 .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
 
             waveformStrip
 
@@ -43,7 +45,8 @@ struct VoiceRecorderBar: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .help("Attach Voice Note to Draft")
+            .accessibilityLabel("Attach voice message to draft")
+            .help("Attach voice message to draft")
 
             Button(action: onSend) {
                 Image(systemName: "arrow.up.circle.fill")
@@ -51,7 +54,8 @@ struct VoiceRecorderBar: View {
                     .foregroundStyle(Color.accentColor)
             }
             .buttonStyle(.plain)
-            .help("Send Voice Note")
+            .accessibilityLabel("Send voice message")
+            .help("Send voice message")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -76,6 +80,7 @@ struct VoiceRecorderBar: View {
         }
         .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
         .clipped()
+        .accessibilityHidden(true)
     }
 
     private func errorBar(message: String) -> some View {

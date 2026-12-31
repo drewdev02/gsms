@@ -7,11 +7,11 @@ struct ComposerView: View {
     @Bindable var store: ChatStore
     let conversation: Conversation
 
-    @State fileprivate var preferRCS = true
     @State fileprivate var recorder = VoiceRecorderService()
     @State fileprivate var attachmentError: String?
     @State fileprivate var isDropTargeted = false
     @State fileprivate var inputHeight: CGFloat = 32
+    fileprivate let sendMethods = ComposerSendMethodMemory.shared
 
     fileprivate var draft: Draft {
         store.draftsModel.draft(for: conversation.id)
@@ -19,6 +19,19 @@ struct ComposerView: View {
 
     fileprivate var attachments: [OutgoingAttachment] {
         store.draftsModel.attachments(for: conversation.id)
+    }
+
+    fileprivate var sendMethod: ComposerSendMethod {
+        sendMethods.method(for: conversation.id)
+    }
+
+    /// Only RCS conversations can be forced to RCS; SMS conversations always send as SMS.
+    fileprivate var forcesRCS: Bool {
+        conversation.isRCS && sendMethod == .rcsOnly
+    }
+
+    fileprivate var fontScale: Double {
+        store.preferences.fontScale
     }
 
     fileprivate var canSend: Bool {
@@ -32,8 +45,15 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let replyID = draft.replyToMessageID {
-                replyPreviewBar(replyID: replyID)
+            if draft.replyToMessageID != nil {
+                ComposerReplyPreviewBar(
+                    title: replyHeaderTitle,
+                    quotedText: quotedBodyText,
+                    fontScale: fontScale
+                ) {
+                    store.draftsModel.setReply(nil, for: conversation.id)
+                    store.scheduleSnapshotSave()
+                }
             }
 
             if !attachments.isEmpty {
@@ -84,21 +104,7 @@ struct ComposerView: View {
             }
 
             if conversation.isRCS {
-                Button {
-                    preferRCS.toggle()
-                } label: {
-                    Text(preferRCS ? "RCS" : "SMS")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule().fill(
-                                preferRCS ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.14)
-                            )
-                        )
-                }
-                .buttonStyle(.plain)
-                .help(preferRCS ? "Sending via RCS when available" : "Prefer SMS fallback")
+                sendMethodButton
             }
 
             Button {
@@ -109,7 +115,8 @@ struct ComposerView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .help("Attach Files or Media")
+            .accessibilityLabel("Attach files")
+            .help("Attach files or media")
 
             inputBox
 
@@ -121,7 +128,8 @@ struct ComposerView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .help("Record Voice Note")
+            .accessibilityLabel("Record voice message")
+            .help("Record voice message")
 
             Button {
                 submitMessage()
@@ -132,8 +140,34 @@ struct ComposerView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
-            .help("Send Message")
+            .accessibilityLabel("Send message")
+            .help("Send message")
         }
+    }
+
+    private var sendMethodButton: some View {
+        let isRCSOnly = sendMethod == .rcsOnly
+        return Button {
+            sendMethods.setMethod(isRCSOnly ? .automatic : .rcsOnly, for: conversation.id)
+        } label: {
+            Text(isRCSOnly ? "RCS only" : "Automatic")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule().fill(
+                        isRCSOnly ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.14)
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Send method")
+        .accessibilityValue(isRCSOnly ? "RCS only" : "Automatic")
+        .help(
+            isRCSOnly
+                ? "Always send as RCS. Choose Automatic to let your phone pick RCS or SMS."
+                : "Your phone picks RCS or SMS for each message. Choose RCS only to always send as RCS."
+        )
     }
 
     private var inputBox: some View {
@@ -146,23 +180,26 @@ struct ComposerView: View {
                 updateTypingState(from: oldValue, to: newValue)
             }
         )
-        let placeholder = conversation.isRCS && preferRCS ? "RCS Message" : "Text Message"
+        let placeholder = forcesRCS ? "RCS Message" : "Text Message"
 
         return ZStack(alignment: .topLeading) {
             if draft.text.isEmpty {
                 Text(placeholder)
-                    .font(.body)
+                    .font(.scaled(.body, by: fontScale))
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 9)
                     .padding(.top, 6)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
 
             ComposerTextView(
                 conversationID: conversation.id,
                 text: binding,
                 contentHeight: $inputHeight,
+                accessibilityLabel: "Message to \(conversation.title)",
                 placeholder: placeholder,
+                fontScale: fontScale,
                 onSubmit: submitMessage,
                 onPasteAttachments: appendAttachments
             )
@@ -208,6 +245,8 @@ private extension ComposerView {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss attachment error")
+            .help("Dismiss attachment error")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -254,7 +293,7 @@ private extension ComposerView {
     func sendVoiceNoteImmediately() {
         switch recorder.stopAndBuildAttachment() {
         case .success(let attachment):
-            let sendRCS = conversation.isRCS && preferRCS
+            let sendRCS = forcesRCS
             let conversationID = conversation.id
             Task {
                 await store.dispatchOutgoingMessage(
@@ -275,75 +314,41 @@ private extension ComposerView {
             ?? conversation.simNumber
             ?? store.connectionModel.simCards.first(where: \.isDefault)?.simNumber
         let activeSIM = store.connectionModel.simCards.first { $0.simNumber == activeSIMNumber }
+        let activeSIMLabel = activeSIM.map { "SIM \($0.simNumber)" } ?? "SIM"
 
         return Menu {
             ForEach(store.connectionModel.simCards, id: \.simNumber) { card in
+                let isSelected = card.simNumber == activeSIMNumber
                 Button {
                     store.draftsModel.setSIM(card.simNumber, for: conversation.id)
                     store.scheduleSnapshotSave()
                 } label: {
                     HStack {
                         Text("\(card.carrierName) (SIM \(card.simNumber))")
-                        if card.simNumber == activeSIMNumber {
+                        if isSelected {
                             Image(systemName: "checkmark")
                         }
                     }
                 }
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         } label: {
-            Label(
-                activeSIM.map { "SIM \($0.simNumber)" } ?? "SIM",
-                systemImage: "simcard"
-            )
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(Color.secondary.opacity(0.14)))
+            Label(activeSIMLabel, systemImage: "simcard")
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.secondary.opacity(0.14)))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+        .accessibilityLabel("SIM card")
+        .accessibilityValue(activeSIM?.carrierName ?? activeSIMLabel)
         .help(activeSIM?.carrierName ?? "Select SIM")
     }
 
-    func replyPreviewBar(replyID: MessageID) -> some View {
-        HStack(spacing: 8) {
-            Rectangle()
-                .fill(Color.accentColor)
-                .frame(width: 3)
-                .clipShape(Capsule())
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(replyHeaderTitle)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(
-                    quotedMessage?.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                        ? (quotedMessage?.body ?? "Quoted message")
-                        : "Quoted message"
-                )
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            Button {
-                store.draftsModel.setReply(nil, for: conversation.id)
-                store.scheduleSnapshotSave()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Cancel Reply")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.secondary.opacity(0.10))
-        )
+    var quotedBodyText: String {
+        let body = quotedMessage?.body.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return body.isEmpty ? "Quoted message" : body
     }
 
     var replyHeaderTitle: String {
@@ -353,7 +358,7 @@ private extension ComposerView {
 
     func submitMessage() {
         guard canSend else { return }
-        let sendRCS = conversation.isRCS && preferRCS
+        let sendRCS = forcesRCS
         Task {
             await store.sendCurrentDraft(forceRCS: sendRCS)
         }
