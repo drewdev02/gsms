@@ -96,4 +96,23 @@ struct ConversationsModelTests {
         model.merge([empty, first, second])
         #expect(model.all.map(\.id) == [first.id, second.id])
     }
+
+    @Test @MainActor func archivedConversationsAreFoundOnlyWhileSearching() {
+        let model = ConversationsModel()
+        let inbox = Self.makeThread(id: "c-1", title: "Dana Lee", time: 100, unread: 0)
+        let archived = Self.makeThread(id: "c-2", title: "Dana Park", time: 200, unread: 0, archived: true)
+        model.merge([inbox, archived])
+
+        // Without a query the folder decides what is listed, so ⌘1–⌘9 keep their order.
+        #expect(model.filtered.map(\.id) == [inbox.id])
+        model.selectedFolder = .archived
+        #expect(model.filtered.map(\.id) == [archived.id])
+
+        model.selectedFolder = .inbox
+        model.searchQuery = "dana"
+        #expect(model.filtered.map(\.id) == [archived.id, inbox.id])
+
+        model.searchQuery = "  "
+        #expect(model.filtered.map(\.id) == [inbox.id])
+    }
 }

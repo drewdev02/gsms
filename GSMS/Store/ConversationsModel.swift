@@ -11,27 +11,26 @@ final class ConversationsModel {
     private(set) var pinnedIDs: Set<ConversationID> = []
     private(set) var unreadOverlayIDs: Set<ConversationID> = []
 
+    /// The conversations in the selected folder. While there is a search query, archived conversations
+    /// are included too (rows mark them as archived), so the search covers everything.
     var filtered: [Conversation] {
-        let folderMatches = all.filter { conv in
-            selectedFolder == .archived ? conv.isArchived : !conv.isArchived
-        }
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let searched: [Conversation]
         if query.isEmpty {
-            searched = folderMatches
-        } else {
-            let normalizedQuery = PhoneNormalization.matchingKey(query)
-            searched = folderMatches.filter { conv in
-                if conv.title.localizedCaseInsensitiveContains(query)
-                    || conv.snippet.localizedCaseInsensitiveContains(query) {
-                    return true
-                }
-                return conv.participants.contains { participant in
-                    participant.name.localizedCaseInsensitiveContains(query)
-                        || participant.formattedNumber.localizedCaseInsensitiveContains(query)
-                        || (!normalizedQuery.isEmpty
-                            && PhoneNormalization.matchingKey(participant.normalizedNumber).contains(normalizedQuery))
-                }
+            return sortConversations(all.filter { conv in
+                selectedFolder == .archived ? conv.isArchived : !conv.isArchived
+            })
+        }
+        let normalizedQuery = PhoneNormalization.matchingKey(query)
+        let searched = all.filter { conv in
+            if conv.title.localizedCaseInsensitiveContains(query)
+                || conv.snippet.localizedCaseInsensitiveContains(query) {
+                return true
+            }
+            return conv.participants.contains { participant in
+                participant.name.localizedCaseInsensitiveContains(query)
+                    || participant.formattedNumber.localizedCaseInsensitiveContains(query)
+                    || (!normalizedQuery.isEmpty
+                        && PhoneNormalization.matchingKey(participant.normalizedNumber).contains(normalizedQuery))
             }
         }
         return sortConversations(searched)
