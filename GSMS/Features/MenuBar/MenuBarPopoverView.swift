@@ -7,7 +7,7 @@ struct MenuBarPopoverView: View {
     let onOpenMainWindow: (ConversationID?) -> Void
     let onClosePopover: () -> Void
 
-    @State private var quickReplyTargetID: ConversationID?
+    @State private var quickReplyPin = QuickReplyTargetPin()
     @State private var quickReplyText = ""
 
     private var isPaired: Bool {
@@ -28,12 +28,24 @@ struct MenuBarPopoverView: View {
         return Array(sorted.prefix(5))
     }
 
-    private var activeQuickReplyID: ConversationID? {
-        if let quickReplyTargetID,
-           recentConversations.contains(where: { $0.id == quickReplyTargetID }) {
-            return quickReplyTargetID
-        }
-        return store.selectedConversationID ?? recentConversations.first?.id
+    /// What a reply would go to if the user hasn't typed or picked anything. This moves as the list reorders.
+    private var shownQuickReplyID: ConversationID? {
+        store.selectedConversationID ?? recentConversations.first?.id
+    }
+
+    private var quickReplyTargetID: ConversationID? {
+        quickReplyPin.target(shownID: shownQuickReplyID)
+    }
+
+    /// Looked up in all conversations, not just recents, so a pinned conversation that left the list stays valid.
+    private var quickReplyTarget: Conversation? {
+        guard let quickReplyTargetID else { return nil }
+        return store.conversationsModel.all.first { $0.id == quickReplyTargetID }
+    }
+
+    private var canSendQuickReply: Bool {
+        quickReplyTarget != nil
+            && !quickReplyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -150,7 +162,8 @@ struct MenuBarPopoverView: View {
                                 title: conv.title,
                                 hexColor: conv.avatarHexColor,
                                 isGroup: conv.isGroup,
-                                size: 26
+                                size: 26,
+                                imageData: store.avatarImageData(for: conv)
                             )
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(conv.title)
@@ -175,27 +188,36 @@ struct MenuBarPopoverView: View {
 
     @ViewBuilder
     private var quickReplySection: some View {
-        if let targetID = activeQuickReplyID {
-            let targetName = recentConversations.first { $0.id == targetID }?.title ?? "Conversation"
+        if let targetID = quickReplyTargetID {
+            let targetName = quickReplyTarget?.title
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Quick Reply:")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Menu(targetName) {
+                    Menu(targetName.map { "Reply to \($0)" } ?? "Choose a conversation") {
                         ForEach(recentConversations) { conv in
                             Button(conv.title) {
-                                quickReplyTargetID = conv.id
+                                quickReplyPin.choose(conv.id)
                             }
                         }
                     }
                     .menuStyle(.borderlessButton)
-                    .font(.caption2)
+                    .font(.caption.weight(.semibold))
+                    .help("Choose who to reply to")
+                    Spacer()
+                }
+
+                if targetName == nil {
+                    Text("That conversation is no longer available. Choose another to reply.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
 
                 HStack(spacing: 6) {
-                    TextField("Reply…", text: $quickReplyText)
+                    TextField("Message", text: $quickReplyText)
                         .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Message to \(targetName ?? "conversation")")
+                        .onChange(of: quickReplyText) { _, newText in
+                            quickReplyPin.noteTextChanged(to: newText, shownID: shownQuickReplyID)
+                        }
                         .onSubmit { sendQuickReply(to: targetID) }
 
                     Button {
@@ -205,16 +227,20 @@ struct MenuBarPopoverView: View {
                             .font(.title3)
                     }
                     .buttonStyle(.plain)
-                    .disabled(quickReplyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Send quick reply")
+                    .help("Send quick reply")
+                    .disabled(!canSendQuickReply)
                 }
             }
         }
     }
 
+    /// Sends to the target captured now, so a reorder during the send can't redirect the message.
     private func sendQuickReply(to targetID: ConversationID) {
         let draft = quickReplyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !draft.isEmpty else { return }
+        guard !draft.isEmpty, quickReplyTarget != nil else { return }
         quickReplyText = ""
+        quickReplyPin.reset()
         Task {
             guard !appLock.isLocked else { return }
             await store.sendQuickReply(text: draft, to: targetID)

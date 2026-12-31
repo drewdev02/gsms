@@ -1,4 +1,5 @@
 import Foundation
+import GSMSDomain
 import Testing
 @testable import GSMS
 
@@ -57,5 +58,66 @@ struct MenuBarStateTests {
 
         #expect(host.isAttached == false)
         #expect(host.detachCount == 1)
+    }
+}
+
+struct QuickReplyTargetPinTests {
+    private let ana = ConversationID(rawValue: "ana")
+    private let bo = ConversationID(rawValue: "bo")
+    private let cy = ConversationID(rawValue: "cy")
+
+    @Test func unpinnedTargetFollowsTheShownConversation() {
+        let pin = QuickReplyTargetPin()
+        #expect(pin.target(shownID: ana) == ana)
+        #expect(pin.target(shownID: bo) == bo)
+    }
+
+    @Test func reorderWhileTypingDoesNotChangeTheTarget() {
+        var pin = QuickReplyTargetPin()
+        pin.noteTextChanged(to: "h", shownID: ana)
+        // A new message moved Bo to the top of the list.
+        #expect(pin.target(shownID: bo) == ana)
+
+        pin.noteTextChanged(to: "hi", shownID: bo)
+        #expect(pin.target(shownID: bo) == ana)
+    }
+
+    @Test func pinnedTargetIsKeptWhenItDropsOutOfTheRecentList() {
+        var pin = QuickReplyTargetPin()
+        pin.noteTextChanged(to: "h", shownID: ana)
+        // Nothing is shown any more, so there is no fallback to switch to.
+        #expect(pin.target(shownID: nil) == ana)
+    }
+
+    @Test func explicitPickReplacesThePinAndSticksWhileTyping() {
+        var pin = QuickReplyTargetPin()
+        pin.noteTextChanged(to: "h", shownID: ana)
+        pin.choose(cy)
+        #expect(pin.target(shownID: bo) == cy)
+
+        pin.noteTextChanged(to: "hi", shownID: bo)
+        #expect(pin.target(shownID: bo) == cy)
+    }
+
+    @Test func pickingWithAnEmptyFieldPinsTheChoice() {
+        var pin = QuickReplyTargetPin()
+        pin.choose(cy)
+        pin.noteTextChanged(to: "h", shownID: ana)
+        #expect(pin.target(shownID: ana) == cy)
+    }
+
+    @Test func emptyingTheFieldReleasesThePin() {
+        var pin = QuickReplyTargetPin()
+        pin.noteTextChanged(to: "h", shownID: ana)
+        pin.noteTextChanged(to: "", shownID: bo)
+        #expect(pin.pinnedID == nil)
+        #expect(pin.target(shownID: bo) == bo)
+    }
+
+    @Test func sendingResetsThePinSoTheNextMessageUsesTheShownConversation() {
+        var pin = QuickReplyTargetPin()
+        pin.noteTextChanged(to: "h", shownID: ana)
+        pin.reset()
+        #expect(pin.target(shownID: bo) == bo)
     }
 }
